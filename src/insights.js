@@ -2,7 +2,7 @@
 // هذا ليس تعلّماً آلياً ولا تنبؤاً: كل نتيجة حسابٌ مباشر على العمليات المسجلة، ويمكن تتبعها (حقل «explain»).
 // المحرك منفصل عن الواجهة: أي محرك آخر (مثل نموذج ذكاء اصطناعي بموافقة صريحة من المستخدم)
 // يكفي أن ينفّذ الواجهة نفسها: { id, label, local, analyze(store, ctx) => Report }.
-import { r3, periodOf, monthSummary, addMonths, sumOMR, toBaisa } from './finance.js';
+import { r3, periodOf, monthSummary, addMonths, sumOMR, toBaisa, isFundItem, isTransfer, txSignedB } from './finance.js';
 import { sectionKind } from './sections.js';
 
 const RULES = {
@@ -36,7 +36,7 @@ const monthWord = (label) => (label || '').replace(/^راتب شهر /, '');
 // التصنيف: اختيار المستخدم للبند، ثم للفئة، وإلا تصنيف تلقائي يُعرض للمراجعة
 export function classifyItem(c, sec) {
   if (c && c.kind && KINDS[c.kind]) return { kind: c.kind, auto: false };
-  if (c && (c.isSaving === true || (c.isSaving !== false && c.id === 'saving'))) return { kind: 'saving', auto: c.isSaving !== true };
+  if (c && isFundItem(c)) return { kind: 'saving', auto: !c.fund && c.isSaving !== true };
   if (sec && sec.kind && KINDS[sec.kind]) return { kind: sec.kind, auto: false };
   if (c && c.dueDay) return { kind: 'fixed', auto: true };
   return { kind: sec ? sectionKind(sec) : 'flexible', auto: true };
@@ -75,7 +75,8 @@ export const ruleEngine = {
       const secs = Object.fromEntries(m.sections.map((s) => [s.id, s]));
       const paidBy = {}, notesBy = {}, countBy = {};
       for (const t of m.transactions) {
-        paidBy[t.catId] = (paidBy[t.catId] || 0) + toBaisa(t.amount);
+        if (isTransfer(t)) continue; // التحويل الداخلي ليس صرفاً
+        paidBy[t.catId] = (paidBy[t.catId] || 0) + txSignedB(t);
         countBy[t.catId] = (countBy[t.catId] || 0) + 1;
         const n = (t.note || '').trim();
         if (n) { notesBy[t.catId] = notesBy[t.catId] || {}; const o = (notesBy[t.catId][n] = notesBy[t.catId][n] || { count: 0, total: 0, amounts: [] }); o.count++; o.total += t.amount; o.amounts.push(t.amount); }

@@ -21,7 +21,54 @@ export const periodOf = (iso) => iso.slice(0, 7);
 export const monthsBetween = (a, b) => { const [y1, m1] = a.split('-').map(Number); const [y2, m2] = b.split('-').map(Number); return (y2 - y1) * 12 + (m2 - m1); };
 const dueDate = (period, day) => `${period}-${pad(Math.min(Math.max(1, day), daysInPeriod(period)))}`;
 
-export const isSavingItem = (c) => c.isSaving === true || (c.isSaving !== false && c.id === 'saving');
+// ---------- تصنيف البنود والعمليات (المصدر الوحيد) ----------
+// نوع البند المالي:
+//   expense   = مصروف استهلاكي (يخرج من الذمة نهائياً)
+//   saving    = تحويل إلى حساب ادخار (مال محتجز يبقى ملكاً للمستخدم)
+//   emergency = تحويل إلى صندوق الطوارئ (مال محتجز)
+// الأولوية: اختيار المستخدم الصريح (fund) ← علامة «بند ادخار» القديمة ← المعرّف الافتراضي «saving» ← الاسم.
+// افتراض موثق: البنود القديمة بلا fund تُصنَّف من اسمها («ادخار/توفير» ادخار، «صندوق طوارئ/احتياطي» طوارئ).
+// «الجمعية» تبقى التزاماً استهلاكياً ولا تُعد ادخاراً نقدياً متاحاً، وبند «طارئ» الافتراضي مصروف غير متوقع وليس صندوقاً.
+export const FUNDS = { expense: 'مصروف استهلاكي', saving: 'ادخار', emergency: 'صندوق طوارئ' };
+const normName = (x) => String(x || '').replace(/[ً-ْـ]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه');
+export function itemFund(c) {
+  if (!c) return 'expense';
+  if (FUNDS[c.fund]) return c.fund;
+  if (c.isSaving === true) return 'saving';
+  const n = normName(c.name);
+  if (/جمعي/.test(n)) return 'expense';
+  if (c.id === 'saving' && c.isSaving !== false) return 'saving';
+  if (/صندوق.*طوار|طوار.*صندوق|احتياطي/.test(n)) return 'emergency';
+  if (/ادخار|توفير/.test(n)) return 'saving';
+  return 'expense';
+}
+export const isSavingItem = (c) => itemFund(c) === 'saving';
+export const isFundItem = (c) => itemFund(c) !== 'expense';
+
+// نوع العملية: الدخل يُسجَّل في قائمة الدخل الإضافي للشهر؛ وكل عملية في السجل واحدة مما يلي
+//   expense    = دفع/تحويل خارج من الميزانية (+): على بند استهلاكي أو بند ادخار/طوارئ (إيداع)
+//   withdrawal = سحب من حساب الادخار أو صندوق الطوارئ عائد إلى الميزانية (−)
+//   refund     = استرجاع مبلغ لمصروف سابق (−)
+//   transfer   = تحويل داخلي بين حسابات المستخدم الشخصية (0): لا يدخل في أي مجموع، فلا يُحتسب مرتين
+// العمليات القديمة بلا نوع = expense (توافق كامل مع البيانات السابقة).
+export const TX_TYPES = { expense: 'مصروف / إيداع', withdrawal: 'سحب من ادخار أو طوارئ', refund: 'استرجاع', transfer: 'تحويل داخلي' };
+export const txType = (t) => (t && TX_TYPES[t.type] ? t.type : 'expense');
+export const isTransfer = (t) => txType(t) === 'transfer';
+// الأثر على الميزانية بالبيسة: موجب خروج، سالب عودة، صفر للتحويل الداخلي
+export function txSignedB(t) {
+  const k = txType(t);
+  if (k === 'transfer') return 0;
+  return (k === 'withdrawal' || k === 'refund' ? -1 : 1) * toBaisa(t.amount);
+}
+// صافي الخارج من الميزانية لشهر (المصروفات والتحويلات الخارجة − السحوبات والاسترجاعات)
+export const netOutflow = (month) => month.transactions.reduce((a, t) => a + txSignedB(t), 0) / 1000;
+
+// الدورة المالية الجارية: أحدث سجل راتب بدأ في الشهر الميلادي الحالي أو قبله.
+// فدورة «راتب نوفمبر» تبقى الجارية في ديسمبر حتى يُنشأ سجل الراتب التالي (الدورة قد تمتد بين شهرين ميلاديين).
+export function currentCycle(store, todayIso) {
+  const p = periodOf(todayIso);
+  return store.months.filter((m) => m.period && m.period <= p).reduce((a, m) => (!a || m.period > a.period ? m : a), null);
+}
 
 // حالة البند: idle | good | warn (≥80٪) | done (=100٪) | bad (تجاوز)
 export function itemStatus(paid, planned) {
@@ -34,16 +81,19 @@ export function itemStatus(paid, planned) {
 }
 
 // ---------- ملخص الشهر: المخطط والفعلي والرصيد والتوقع ----------
-export function monthSummary(month, today) {
+// opts.current: هل هذا السجل هو الدورة الجارية (يُمرَّر من currentCycle)؛ إن لم يُمرَّر يُقارن بالشهر الميلادي كالسابق
+export function monthSummary(month, today, opts = {}) {
   const carryIn = Number.isFinite(month.carryIn) ? month.carryIn : 0;
   const paidBy = {};
-  for (const t of month.transactions) paidBy[t.catId] = (paidBy[t.catId] || 0) + toBaisa(t.amount);
+  for (const t of month.transactions) if (!isTransfer(t)) paidBy[t.catId] = (paidBy[t.catId] || 0) + txSignedB(t);
   const known = new Set(month.categories.map((c) => c.id));
 
-  const isCurrent = !!today && periodOf(today) === month.period;
+  const sameMonth = !!today && periodOf(today) === month.period;
+  const isCurrent = opts.current != null ? !!today && !!opts.current : sameMonth;
   const dim = month.period ? daysInPeriod(month.period) : 30;
-  const dayNow = isCurrent ? Number(today.slice(8, 10)) : null;
-  const isPast = !!today && month.period && month.period < periodOf(today);
+  // وتيرة الصرف اليومية تُقاس فقط حين يطابق الشهر الميلادي سجل الدورة (لا تُخمَّن أيام دورة تمتد لشهر آخر)
+  const dayNow = isCurrent && sameMonth ? Number(today.slice(8, 10)) : null;
+  const isPast = !isCurrent && !!today && month.period && month.period < periodOf(today);
 
   // البنود والفئات المؤرشفة: تبقى مدفوعاتها محسوبة، ولا يُحجز لها ما تبقى من مخصصها
   const archivedSec = new Set((month.sections || []).filter((x) => x.archived).map((x) => x.id));
@@ -52,16 +102,17 @@ export function monthSummary(month, today) {
     const archived = !!c.archived || archivedSec.has(c.group);
     const planned = archived ? Math.min(r3(c.budget), paid) : r3(c.budget);
     const remaining = (toBaisa(planned) - toBaisa(paid)) / 1000;
+    const fund = itemFund(c);
     // التوقع: الالتزامات غير المدفوعة تُحسب بكامل المتبقي منها؛
     // والمصاريف اليومية في الشهر الجاري تُسقَط بحسب وتيرة الصرف إن كانت أعلى من المخطط
     let projected = Math.max(planned, paid);
-    if (isCurrent && c.group === 'daily' && dayNow >= 5 && paid > 0) {
+    if (dayNow != null && c.group === 'daily' && dayNow >= 5 && paid > 0) {
       projected = Math.max(projected, (paid / dayNow) * dim);
     }
     if (isPast) projected = paid; // الشهر المنتهي: لا مصروفات قادمة
     const toSpend = r3(Math.max(0, projected - paid));
     return {
-      ...c, archived, planned, paid, remaining,
+      ...c, archived, fund, planned, paid, remaining,
       exec: planned > 0 ? paid / planned : null,
       status: itemStatus(paid, planned),
       rem: remainingInfo(planned, paid),
@@ -70,34 +121,75 @@ export function monthSummary(month, today) {
     };
   });
 
-  const orphanPaid = sum(month.transactions.filter((t) => !known.has(t.catId)), (t) => t.amount);
-  const planned = sum(items, (i) => i.planned);
-  const paid = sum(month.transactions, (t) => t.amount);
+  // ---- المصدر الوحيد لكل مؤشرات الشهر (اللوحة والتقرير وPDF وExcel تقرأ هذه القيم نفسها) ----
+  const B = (x) => toBaisa(x);
+  const orphanB = month.transactions.reduce((a, t) => a + (!isTransfer(t) && !known.has(t.catId) ? txSignedB(t) : 0), 0);
+  const orphanPaid = orphanB / 1000;
+  const plannedB = items.reduce((a, i) => a + B(i.planned), 0);
+  const linkedB = items.reduce((a, i) => a + B(i.paid), 0); // المدفوعات المرتبطة ببنود الشهر
+  const paidB = linkedB + orphanB; // صافي المصروفات والتحويلات الخارجة من الميزانية
+  const fundB = (k) => items.reduce((a, i) => a + (i.fund === k ? B(i.paid) : 0), 0);
+  const savingB = fundB('saving');
+  const emergencyB = fundB('emergency');
+  const heldB = savingB + emergencyB;
+  const typeB = (k) => month.transactions.reduce((a, t) => a + (txType(t) === k ? B(t.amount) : 0), 0);
+  const planned = plannedB / 1000;
+  const paid = paidB / 1000;
   // الدخل: الراتب الأساسي مستقل، والدخل الإضافي يُجمع من قائمة الشهر نفسه فقط
   const incomes = Array.isArray(month.incomes) ? month.incomes : [];
-  const extraIncome = sum(incomes, (i) => i.amount);
-  const totalIncome = (toBaisa(month.salary) + toBaisa(extraIncome)) / 1000;
-  const available = (toBaisa(totalIncome) + toBaisa(carryIn)) / 1000;
-  const balance = (toBaisa(available) - toBaisa(paid)) / 1000; // الرصيد الفعلي المتاح: المتاح − المدفوع فعلاً
-  // المتبقي بعد المخصصات: لكل بند يُحتسب الأكبر من مخصصه أو المدفوع عليه (فلا يُخصم المبلغ مرتين)، إضافة لمصروفات البنود المحذوفة
-  const committed = sum(items, (i) => Math.max(i.planned, i.paid)) + orphanPaid;
-  const afterAllocations = (toBaisa(available) - toBaisa(committed)) / 1000;
+  const extraB = incomes.reduce((a, i) => a + B(i.amount), 0);
+  const incomeB = B(month.salary) + extraB; // (1) إجمالي الدخل = الراتب الأساسي + الدخل الإضافي
+  const availableB = incomeB + B(carryIn); // (2) الأموال المتاحة = إجمالي الدخل + الرصيد المرحّل
+  const extraIncome = extraB / 1000;
+  const totalIncome = incomeB / 1000;
+  const available = availableB / 1000;
+  const afterAllocations = (availableB - plannedB) / 1000; // (3) المتبقي بعد المخصصات = المتاح − إجمالي المخصصات
+  const balance = (availableB - paidB) / 1000; // (4) الرصيد الفعلي المتاح للصرف = المتاح − صافي الخارج
+  const allocRemaining = (plannedB - linkedB) / 1000; // (5) المتبقي من المخصصات = المخصصات − المدفوعات المرتبطة بها
   const unpaid = sum(items, (i) => Math.max(0, i.planned - i.paid)); // التزامات ومخصصات لم تُدفع بعد
   const paceOver = sum(items, (i) => i.paceOver);
   const toSpend = sum(items, (i) => i.toSpend);
   const forecast = r3(balance - toSpend); // الرصيد المتوقع نهاية الشهر
-  const saved = sum(items.filter(isSavingItem), (i) => i.paid);
+  const saving = savingB / 1000;
+  const emergency = emergencyB / 1000;
+  const held = heldB / 1000; // إجمالي المدخر والمحتجز
+  const consumption = (paidB - heldB) / 1000; // المصروفات الفعلية باستثناء الادخار والطوارئ
+  const fundPlannedB = items.reduce((a, i) => a + (i.fund !== 'expense' && !i.archived ? B(i.planned) : 0), 0);
 
   return {
     items, salary: month.salary, extraIncome, totalIncome, incomes, carryIn, available, planned, paid, orphanPaid,
-    balance, afterAllocations, rem: remainingInfo(planned, paid), plannedBalance: r3(available - planned), unpaid, paceOver, toSpend, forecast, saved,
+    balance, afterAllocations, allocRemaining, linkedPaid: linkedB / 1000,
+    rem: remainingInfo(planned, paid), plannedBalance: afterAllocations, unpaid, paceOver, toSpend, forecast,
+    saving, emergency, held, consumption, saved: saving,
+    fundPlanned: fundPlannedB / 1000,
+    savingRate: incomeB > 0 ? heldB / incomeB : null, // نسبة الادخار الشاملة من الدخل
+    coverage: plannedB > 0 ? availableB / plannedB : null, // نسبة تغطية المخصصات بالأموال المتاحة
+    overAllocated: plannedB > availableB,
+    withdrawals: typeB('withdrawal') / 1000, refunds: typeB('refund') / 1000, transfers: typeB('transfer') / 1000,
     exec: planned > 0 ? paid / planned : null,
     isCurrent, isPast, dim, dayNow,
   };
 }
 
+// ---------- مطابقة المؤشرات ----------
+// يتحقق من اتساق المعادلات بين المؤشرات نفسها (بالبيسة). أي خلل هنا يعني عدم تطابق يجب ألا يحدث.
+export function checkSummary(s) {
+  const B = toBaisa;
+  const rules = [
+    ['إجمالي الدخل = الراتب + الدخل الإضافي', B(s.totalIncome) === B(s.salary) + B(s.extraIncome)],
+    ['المتاح = إجمالي الدخل + المرحّل', B(s.available) === B(s.totalIncome) + B(s.carryIn)],
+    ['المتبقي بعد المخصصات = المتاح − المخصصات', B(s.afterAllocations) === B(s.available) - B(s.planned)],
+    ['الرصيد الفعلي = المتاح − صافي الخارج', B(s.balance) === B(s.available) - B(s.paid)],
+    ['المتبقي من المخصصات = المخصصات − المدفوعات المرتبطة', B(s.allocRemaining) === B(s.planned) - B(s.linkedPaid)],
+    ['صافي الخارج = المرتبط + البنود المحذوفة', B(s.paid) === B(s.linkedPaid) + B(s.orphanPaid)],
+    ['صافي الخارج = الاستهلاك + الادخار + الطوارئ', B(s.paid) === B(s.consumption) + B(s.saving) + B(s.emergency)],
+    ['مجموع البنود = المرتبط', s.items.reduce((a, i) => a + B(i.paid), 0) === B(s.linkedPaid)],
+  ];
+  return rules.filter(([, ok]) => !ok).map(([name]) => name);
+}
+
 // رصيد نهاية الشهر الذي يُرحَّل (فعلي فقط: الراتب + الدخل الإضافي + المرحّل − المدفوع)
-export const closingBalance = (month) => (toBaisa(month.salary) + toBaisa(sum(month.incomes || [], (i) => i.amount)) + toBaisa(month.carryIn || 0) - toBaisa(sum(month.transactions, (t) => t.amount))) / 1000;
+export const closingBalance = (month) => (toBaisa(month.salary) + toBaisa(sum(month.incomes || [], (i) => i.amount)) + toBaisa(month.carryIn || 0) - toBaisa(netOutflow(month))) / 1000;
 
 // ---------- النسبة المتبقية ----------
 // المتبقي = المخصص − المصروف، والنسبة المتبقية = المتبقي ÷ المخصص × 100
@@ -113,6 +205,8 @@ export function remainingInfo(planned, paid) {
   return { remaining, pct, bar: Math.max(0, Math.min(100, pct)), tone, over: remaining < 0 ? -remaining : 0 };
 }
 // نص النسبة: عدد صحيح، أو منزلة عشرية واحدة إن لم تكن صحيحة (37.5٪)
+// نسبة بمنزلتين عشريتين (0.18941 => 18.94٪) تُستخدم في كل التقارير
+export const pct2 = (x) => (x == null ? '—' : `${(Math.round(x * 10000) / 100).toFixed(2)}٪`);
 export const pctLabel = (pct) => (pct == null ? null : `${Math.round(pct * 10) / 10}٪`);
 
 // ---------- التنبيهات ----------
@@ -209,7 +303,7 @@ export function annualSeries(store, endPeriod, count = 12) {
     const paid = sum(ss, (s) => s.paid);
     return {
       period: p, empty: false, label: ms[0].label, salary, extra, income, planned: sum(ss, (s) => s.planned), paid,
-      surplus: (toBaisa(income) - toBaisa(paid)) / 1000, saved: sum(ss, (s) => s.saved), carryIn: sum(ss, (s) => s.carryIn),
+      surplus: (toBaisa(income) - toBaisa(paid)) / 1000, saved: sum(ss, (s) => s.held), carryIn: sum(ss, (s) => s.carryIn),
     };
   });
   const filled = rows.filter((r) => !r.empty);
@@ -228,10 +322,11 @@ export function annualSeries(store, endPeriod, count = 12) {
     if (!periods.includes(m.period)) continue;
     const names = Object.fromEntries(m.categories.map((c) => [c.id, c.name]));
     for (const t of m.transactions) {
+      if (isTransfer(t)) continue;
       const k = t.catId;
       byItem[k] = byItem[k] || { id: k, name: names[k] || 'بند محذوف', paid: 0 };
       if (names[k]) byItem[k].name = names[k];
-      byItem[k].paid = r3(byItem[k].paid + t.amount);
+      byItem[k].paid = r3(byItem[k].paid + txSignedB(t) / 1000);
     }
   }
   const top = Object.values(byItem).sort((a, b) => b.paid - a.paid).slice(0, 6);

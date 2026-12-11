@@ -1,6 +1,6 @@
 // تصدير الملفات: Excel، ومشاركة/تنزيل أي ملف على الآيفون
 import { loadDeferred } from './deferred.js';
-import { monthSummary, annualSeries, pctLabel } from './finance.js';
+import { monthSummary, annualSeries, pctLabel, txType, txSignedB, TX_TYPES } from './finance.js';
 
 // مشاركة الملف عبر قائمة المشاركة في iOS، أو تنزيله مباشرة
 export async function shareOrDownload(blob, fileName, title) {
@@ -28,9 +28,10 @@ const sheet = (rows, widths) => {
 const book = () => { const wb = XLSX.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }] }; return wb; };
 const toBlob = (wb) => new Blob([XLSX.write(wb, { bookType: 'xlsx', type: 'array' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 
-export async function monthWorkbook(month, cardName, sectionName, today) {
+// summary: الملخص نفسه المعروض في اللوحة والتقرير (المصدر الوحيد)؛ يُحسب هنا فقط إن لم يُمرَّر
+export async function monthWorkbook(month, cardName, sectionName, today, summary = null) {
   XLSX = await loadDeferred('xlsx');
-  const s = monthSummary(month, today);
+  const s = summary || monthSummary(month, today);
   const wb = book();
   XLSX.utils.book_append_sheet(wb, sheet([
     ['تقرير مصاريف الراتب', month.label],
@@ -39,15 +40,25 @@ export async function monthWorkbook(month, cardName, sectionName, today) {
     ['إجمالي الدخل الإضافي', s.extraIncome],
     ['إجمالي الدخل', s.totalIncome],
     ['الرصيد المرحّل', s.carryIn],
-    ['المتاح', s.available],
-    ['المخطط (الموزع)', s.planned],
-    ['المدفوع فعلياً', s.paid],
+    ['إجمالي الأموال المتاحة', s.available],
+    ['إجمالي المخصصات', s.planned],
+    ['المصروفات والتحويلات (صافي)', s.paid],
     ['نسبة التنفيذ ٪', pct(s.exec)],
-    ['الرصيد الفعلي المتاح', s.balance],
-    ['المتبقي بعد المخصصات', s.afterAllocations],
+    ['الرصيد الفعلي المتاح للصرف', s.balance],
+    ['المتبقي بعد المخصصات (المتاح − المخصصات)', s.afterAllocations],
+    ['صافي المتبقي من المخصصات', s.allocRemaining],
+    ['نسبة تغطية المخصصات ٪', s.coverage == null ? '' : Math.round(s.coverage * 10000) / 100],
     ['غير المدفوع من المخطط', s.unpaid],
     ['الرصيد المتوقع نهاية الشهر', s.forecast],
-    ['الرصيد المخطط (المتاح − المخطط)', s.plannedBalance],
+    [],
+    ['الادخار الفعلي', s.saving],
+    ['صندوق الطوارئ', s.emergency],
+    ['إجمالي المدخر والمحتجز', s.held],
+    ['نسبة الادخار الشاملة من الدخل ٪', s.savingRate == null ? '' : Math.round(s.savingRate * 10000) / 100],
+    ['المصروفات الفعلية باستثناء الادخار والطوارئ', s.consumption],
+    ['السحوبات من الادخار والطوارئ', s.withdrawals],
+    ['الاسترجاعات', s.refunds],
+    ['التحويلات الداخلية (لا تُحتسب)', s.transfers],
   ], [30, 20]), 'الملخص');
   const rows = [['الفئة', 'البند', 'البطاقة', 'المخصص', 'المصروف', 'المتبقي', 'النسبة المتبقية ٪', 'العجز']];
   const remPct = (r) => (r.pct == null ? 'بلا مخصص' : Math.round(r.pct * 10) / 10);
@@ -63,9 +74,12 @@ export async function monthWorkbook(month, cardName, sectionName, today) {
   inc.push(['', 'الإجمالي', s.extraIncome, '', '']);
   XLSX.utils.book_append_sheet(wb, sheet(inc, [12, 20, 10, 8, 30]), 'الدخل الإضافي');
   const names = Object.fromEntries(month.categories.map((c) => [c.id, c.name]));
-  const tx = [['التاريخ', 'البند', 'البطاقة', 'المبلغ', 'ملاحظة']];
-  for (const t of [...month.transactions].sort((a, b) => (a.date < b.date ? -1 : 1))) tx.push([t.date, names[t.catId] || 'بند محذوف', cardName(t.account), t.amount, t.note || '']);
-  XLSX.utils.book_append_sheet(wb, sheet(tx, [12, 18, 14, 10, 30]), 'العمليات');
+  const tx = [['التاريخ', 'النوع', 'البند', 'البطاقة', 'المبلغ', 'الأثر على الرصيد', 'ملاحظة']];
+  for (const t of [...month.transactions].sort((a, b) => (a.date < b.date ? -1 : 1))) {
+    const k = txType(t);
+    tx.push([t.date, TX_TYPES[k], k === 'transfer' ? `${cardName(t.account)} ← ${cardName(t.to)}` : names[t.catId] || 'بند محذوف', cardName(t.account), t.amount, -txSignedB(t) / 1000, t.note || '']);
+  }
+  XLSX.utils.book_append_sheet(wb, sheet(tx, [12, 18, 18, 14, 10, 12, 30]), 'العمليات');
   return toBlob(wb);
 }
 

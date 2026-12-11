@@ -64,7 +64,7 @@ export function validateBackup(input) {
     if (!Array.isArray(m.transactions)) errors.push(`${where}: سجل العمليات مفقود.`);
     else m.transactions.forEach((t, k) => {
       txCount++;
-      if (!t || !isStr(t.id) || !isStr(t.catId) || !isNum(t.amount) || t.amount <= 0 || !DATE.test(t.date || '')) errors.push(`${where}: العملية ${k + 1} غير صالحة.`);
+      if (!t || !isStr(t.id) || (t.type !== 'transfer' && !isStr(t.catId)) || !isNum(t.amount) || t.amount <= 0 || !DATE.test(t.date || '')) errors.push(`${where}: العملية ${k + 1} غير صالحة.`);
     });
   });
   for (const [k, list] of [['debts', data.debts], ['goals', data.goals]]) {

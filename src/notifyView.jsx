@@ -7,19 +7,19 @@ import {
   deleteNotification, clearNotifications, displayOrder, unreadCritical, hideBanner, bannerHidden,
 } from './notifications.js';
 import { criticalConditions } from './critical.js';
+import { currentCycle } from './finance.js';
 
 const pad = (n) => String(n).padStart(2, '0');
 
 // حالة التنبيهات: تُزامَن فقط عند تغيّر بيانات الشهر الجاري أو الإعدادات أو التاريخ — لا استطلاع دوري
 export function useNotifications(store, today) {
   const [state, setState] = useState(loadNotifState);
-  const period = `${today.y}-${pad(today.m)}`;
-  const current = store.months.find((m) => m.period === period) || null;
-  const { spendLimit, payDay, critical } = store.settings;
+  const current = currentCycle(store, `${today.y}-${pad(today.m)}-${pad(today.d)}`);
+  const { spendLimit, payDay, critical, safeBalance } = store.settings;
   const conditions = useMemo(
-    () => computeConditions({ months: current ? [current] : [], debts: store.debts, goals: [], settings: { spendLimit, payDay } }, today),
+    () => computeConditions({ months: current ? [current] : [], debts: store.debts, goals: [], settings: { spendLimit, payDay, safeBalance } }, today),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [current, store.debts, spendLimit, payDay, today.y, today.m, today.d],
+    [current, store.debts, spendLimit, payDay, safeBalance, today.y, today.m, today.d],
   );
   // الحرجة: عمليات الأكل والبنزين من كل الأشهر (الأسبوع قد يمتد على شهرين)
   const crit = useMemo(

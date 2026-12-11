@@ -4,7 +4,7 @@
 // - العمليات تُجمع من كل الأشهر المالية حسب تاريخها التقويمي، مع إزالة التكرار بمعرّف العملية،
 //   فالأسبوع الذي يمتد على شهرين أو سجلّين ماليين يُحسب كاملاً، وتغيير الشهر المعروض لا يصفّر الحساب.
 // - كل المبالغ بالبيسة (أعداد صحيحة) لتفادي أخطاء الكسور: 2.400 لا تُعد تجاوزاً و2.401 تُعد.
-import { toBaisa } from './finance.js';
+import { toBaisa, txSignedB, isTransfer } from './finance.js';
 
 export const CRIT_DEFAULTS = Object.freeze({ foodOn: true, foodPct: 3, foodItem: null, fuelOn: true, fuelLimit: 15, fuelItem: null, weekStart: 0, alertFx: false });
 export const WEEK_DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
@@ -68,7 +68,7 @@ export function itemTransactions(store, itemId) {
   if (!itemId) return [];
   for (const m of store.months) {
     for (const t of m.transactions) {
-      if (t.catId === itemId && typeof t.date === 'string' && !seen.has(t.id)) seen.set(t.id, { t, month: m });
+      if (t.catId === itemId && !isTransfer(t) && typeof t.date === 'string' && !seen.has(t.id)) seen.set(t.id, { t, month: m });
     }
   }
   return [...seen.values()];
@@ -87,7 +87,7 @@ export function foodDay(store, cfg, iso, txs) {
   const itemId = resolveItem(store, 'food', cfg.foodItem);
   const all = txs || itemTransactions(store, itemId);
   const dayTx = all.filter((x) => x.t.date === iso);
-  const spentB = dayTx.reduce((a, x) => a + toBaisa(x.t.amount), 0);
+  const spentB = dayTx.reduce((a, x) => a + txSignedB(x.t), 0);
   const { month, budgetB } = foodBudgetFor(store, itemId, iso, dayTx);
   const limitB = Math.round((budgetB * cfg.foodPct) / 100);
   const over = budgetB > 0 && spentB > limitB; // المخصص صفر: لا يمكن حساب النسبة، فلا تنبيه
@@ -104,7 +104,7 @@ export function fuelWeek(store, cfg, iso, txs) {
   const all = txs || itemTransactions(store, itemId);
   const { start, end } = weekRange(iso, cfg.weekStart);
   const wk = all.filter((x) => x.t.date >= start && x.t.date <= end);
-  const spentB = wk.reduce((a, x) => a + toBaisa(x.t.amount), 0);
+  const spentB = wk.reduce((a, x) => a + txSignedB(x.t), 0);
   const limitB = toBaisa(cfg.fuelLimit);
   const over = spentB > limitB;
   const last = wk.reduce((a, x) => (!a || x.t.date >= a.t.date ? x : a), null);

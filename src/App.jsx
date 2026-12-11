@@ -18,7 +18,7 @@ import { surfaceFor, accentFor, themeVars, summaryVars } from './colors.js';
 import { HeaderCountdown, useMuscatToday } from './countdownView.jsx';
 import { useNotifications, NotificationBell, NotificationCurtain, CriticalBanners } from './notifyView.jsx';
 import { sortItems, itemState, SORT_MODES, DEFAULT_SORT } from './sorting.js';
-import { monthSummary, monthAlerts, closingBalance, remainingInfo, toBaisa, sumOMR, pctLabel, spendWarning } from './finance.js';
+import { monthSummary, monthAlerts, closingBalance, remainingInfo, toBaisa, sumOMR, pctLabel, spendWarning, currentCycle, netOutflow, txType, txSignedB, isTransfer, TX_TYPES, FUNDS, itemFund, pct2 } from './finance.js';
 import { PlanActualTable, AnnualView, ToolsTab } from './features.jsx';
 import { MonthReport, AnnualReport, annualText } from './reports.jsx';
 import { applySectionOp } from './sections.js';
@@ -44,10 +44,17 @@ function reportText(data) {
   L.push(`إجمالي الدخل الإضافي: ${fmt(data.extraIncome)} ر.ع`);
   L.push(`إجمالي الدخل: ${fmt(data.totalIncome)} ر.ع`);
   if (data.carryIn) L.push(`الرصيد المرحّل: ${fmt(data.carryIn)} ر.ع`);
-  L.push(`المخطط (الموزع): ${fmt(data.allocated)} ر.ع`);
-  L.push(`المدفوع فعلياً: ${fmt(data.spent)} ر.ع`);
-  L.push(`الرصيد الفعلي المتاح: ${fmt(data.remaining)} ر.ع`);
-  L.push(`المتبقي بعد المخصصات: ${fmt(data.afterAllocations)} ر.ع`);
+  const sm = data.summary;
+  L.push(`إجمالي الأموال المتاحة: ${fmt(sm.available)} ر.ع`);
+  L.push(`إجمالي المخصصات: ${fmt(sm.planned)} ر.ع`);
+  L.push(`المصروفات والتحويلات (صافي): ${fmt(sm.paid)} ر.ع`);
+  L.push(`الرصيد الفعلي المتاح للصرف: ${fmt(sm.balance)} ر.ع`);
+  L.push(`المتبقي بعد المخصصات: ${fmt(sm.afterAllocations)} ر.ع`);
+  L.push(`صافي المتبقي من المخصصات: ${fmt(sm.allocRemaining)} ر.ع`);
+  L.push(`نسبة تغطية المخصصات: ${pct2(sm.coverage)}`);
+  L.push(`الادخار الفعلي: ${fmt(sm.saving)} ر.ع · صندوق الطوارئ: ${fmt(sm.emergency)} ر.ع`);
+  L.push(`إجمالي المدخر والمحتجز: ${fmt(sm.held)} ر.ع (${pct2(sm.savingRate)} من الدخل)`);
+  L.push(`المصروفات الفعلية باستثناء الادخار والطوارئ: ${fmt(sm.consumption)} ر.ع`);
   L.push(`المتوقع نهاية الشهر: ${fmt(data.summary.forecast)} ر.ع`);
   if (data.spent > data.available) L.push(`⚠️ عجز: تجاوز المدفوع المتاح بـ ${fmtShort(data.spent - data.available)} ر.ع`);
   for (const g of data.groups) {
@@ -85,9 +92,11 @@ export default function App() {
   useEffect(() => { try { sessionStorage.setItem('st4-tab', tab); } catch (e) { /* تجاهل */ } window.scrollTo(0, 0); }, [tab]);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 2400); return () => clearTimeout(t); }, [toast]);
 
+  // هل السجل المعروض هو الدورة المالية الجارية؟ (قد تمتد بين شهرين ميلاديين)
+  const isCurrentCycle = currentCycle(store, todayISO())?.id === state.id;
   const data = useMemo(() => {
     // كل الأرقام من وحدة الحسابات نفسها (بالبيسة) حتى تتطابق الشاشة والتقارير
-    const summary = monthSummary(state, todayISO());
+    const summary = monthSummary(state, todayISO(), { current: isCurrentCycle });
     const sumB = (arr, f) => sumOMR(arr, f);
     const allCats = summary.items.map((i) => ({ ...i, spent: i.paid, budget: i.planned, s: status(i.paid, i.planned) }));
     const catMap = Object.fromEntries(allCats.map((c) => [c.id, c]));
@@ -102,11 +111,11 @@ export default function App() {
       ...groupOf(cats.filter((c) => c.group === sec.id)),
     }));
     // البنود المحذوفة: تبقى مصروفاتها محسوبة على البطاقة التي سُجلت عليها
-    const orphanTx = state.transactions.filter((t) => !catMap[t.catId]);
+    const orphanTx = state.transactions.filter((t) => !isTransfer(t) && !catMap[t.catId]);
     const orphan = summary.orphanPaid;
     const cardGroups = state.cards.map(({ id, name }) => {
       const g = groupOf(cats.filter((c) => c.account === id));
-      const extra = sumB(orphanTx.filter((t) => t.account === id), (t) => t.amount)
+      const extra = sumB(orphanTx.filter((t) => t.account === id), (t) => txSignedB(t) / 1000)
         + sumB(allCats.filter((c) => c.archived && c.account === id), (c) => c.paid);
       const spent = (toBaisa(g.spent) + toBaisa(extra)) / 1000;
       return { id, label: name, short: name, color: CARD_COLORS[id] || 'rgb(var(--muted))', ...g, spent, deficit: Math.max(0, (toBaisa(spent) - toBaisa(g.budget)) / 1000), remaining: (toBaisa(g.budget) - toBaisa(spent)) / 1000, rem: remainingInfo(g.budget, spent) };
@@ -121,7 +130,7 @@ export default function App() {
       extraIncome: summary.extraIncome, totalIncome: summary.totalIncome, incomes: summary.incomes, afterAllocations: summary.afterAllocations,
       summary, cats, allCats, catMap, groups, cardGroups, accounts, orphan, spent: summary.paid, allocated: summary.planned, remaining: summary.balance, history,
     };
-  }, [state]);
+  }, [state, isCurrentCycle]);
   const [toolView, setToolView] = useState(null);
   // تاريخ مسقط واحد مشترك للعداد والتنبيهات (مؤقت واحد فقط)
   const muscatToday = useMuscatToday();
@@ -618,7 +627,7 @@ function MonthSheet({ store, active, act, notify, onClose }) {
   const sourceNow = source ? closingBalance(source) : null;
   useModal(onClose);
   const months = [...store.months].sort((a, b) => (a.period < b.period ? 1 : a.period > b.period ? -1 : 0));
-  const spentOf = (m) => round3(m.transactions.reduce((a, t) => a + t.amount, 0));
+  const spentOf = (m) => netOutflow(m); // نفس معادلة الملخص (صافي الخارج بالبيسة)
   return (
     <Portal>
     <div className="no-print backdrop-in fixed inset-0 z-40 flex items-end justify-center bg-hero/40" onClick={onClose}>
@@ -787,7 +796,7 @@ function ItemSheet({ item, defaults, onSave, onDelete, onClose }) {
   const [group, setGroup] = useState(item?.group || defaults?.group || 'daily');
   const [account, setAccount] = useState(item?.account || defaults?.account || 'applepay');
   const [dueDay, setDueDay] = useState(item?.dueDay ? String(item.dueDay) : '');
-  const [isSaving, setIsSaving] = useState(item ? (item.isSaving ?? item.id === 'saving') : false);
+  const [fund, setFund] = useState(item ? itemFund(item) : 'expense');
   const [kind, setKind] = useState(item?.kind || '');
   const [confirm, setConfirm] = useState(false);
   const [err, setErr] = useState('');
@@ -800,7 +809,7 @@ function ItemSheet({ item, defaults, onSave, onDelete, onClose }) {
     if (isNaN(b) || b < 0) return setErr('أدخل مخصصاً صحيحاً (صفر أو أكثر).');
     const day = dueDay === '' ? null : parseInt(dueDay, 10);
     if (day != null && (isNaN(day) || day < 1 || day > 31)) return setErr('يوم الاستحقاق بين 1 و31.');
-    onSave({ name: name.trim(), budget: round3(b), group, account, dueDay: day, isSaving, kind: kind || null });
+    onSave({ name: name.trim(), budget: round3(b), group, account, dueDay: day, fund, isSaving: fund === 'saving', kind: kind || null });
   };
   return (
     <Portal>
@@ -852,12 +861,14 @@ function ItemSheet({ item, defaults, onSave, onDelete, onClose }) {
             <label htmlFor="i-due" className="text-sm font-bold text-muted">يوم الاستحقاق</label>
             <input id="i-due" type="number" inputMode="numeric" min="1" max="31" value={dueDay} onChange={(e) => { setDueDay(e.target.value); setErr(''); }} className="input num" placeholder="اختياري" />
           </div>
-          <label htmlFor="i-saving" className="flex items-center gap-2 self-end rounded-2xl border border-line px-3 py-3 text-sm font-bold">
-            <input id="i-saving" type="checkbox" checked={isSaving} onChange={(e) => setIsSaving(e.target.checked)} className="h-5 w-5 accent-[rgb(var(--accent))]" />
-            بند ادخار
-          </label>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="i-fund" className="text-sm font-bold text-muted">نوع البند المالي</label>
+            <select id="i-fund" value={fund} onChange={(e) => setFund(e.target.value)} className="input font-bold">
+              {Object.entries(FUNDS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+          </div>
         </div>
-        <p className="-mt-1 text-xs text-muted">يوم الاستحقاق يفعّل تنبيه اقتراب موعد الدفع. وبنود الادخار تُحسب في تحليل الادخار السنوي.</p>
+        <p className="-mt-1 text-xs text-muted">يوم الاستحقاق يفعّل تنبيه اقتراب موعد الدفع. بنود «ادخار» و«صندوق طوارئ» تُحسب مالاً محتجزاً لا مصروفاً استهلاكياً، وتظهر في مؤشرات الادخار.</p>
         <div className="flex flex-col gap-1.5">
           <label htmlFor="i-kind" className="text-sm font-bold text-muted">تصنيف البند للتحليل</label>
           <select id="i-kind" value={kind} onChange={(e) => setKind(e.target.value)} className="input">
@@ -1023,16 +1034,16 @@ function LogTab({ data, act, notify, onReport }) {
   const list = data.history.filter((t) => {
     const c = data.catMap[t.catId];
     if (grp !== 'all' && c?.group !== grp) return false;
-    if (acc !== 'all' && t.account !== acc) return false;
+    if (acc !== 'all' && t.account !== acc && t.to !== acc) return false;
     const s = q.trim();
-    return !s || `${c?.name || ''} ${t.note || ''} ${fmt(t.amount)}`.includes(s);
+    return !s || `${c?.name || ''} ${TX_TYPES[txType(t)]} ${t.note || ''} ${fmt(t.amount)}`.includes(s);
   });
   const byDay = [];
   for (const t of list) {
     const last = byDay[byDay.length - 1];
     if (last && last.date === t.date) last.items.push(t); else byDay.push({ date: t.date, items: [t] });
   }
-  const total = round3(list.reduce((a, t) => a + t.amount, 0));
+  const total = list.reduce((a, t) => a + txSignedB(t), 0) / 1000; // صافي الخارج (السحب والاسترجاع يُطرحان، والتحويل الداخلي لا يُحتسب)
 
   return (
     <div className="flex flex-col gap-4 fade-in">
@@ -1063,8 +1074,8 @@ function LogTab({ data, act, notify, onReport }) {
 
       {list.length > 0 && (
         <div className="flex items-center justify-between rounded-xl bg-surface2 px-4 py-2 text-sm">
-          <span className="text-muted">مجموع المعروض (<span className="num">{list.length}</span>)</span>
-          <b className="num" dir="ltr">-{fmt(total)} ر.ع</b>
+          <span className="text-muted">صافي المعروض (<span className="num">{list.length}</span>)</span>
+          <b className="num" dir="ltr">{total > 0 ? '-' : total < 0 ? '+' : ''}{fmt(Math.abs(total))} ر.ع</b>
         </div>
       )}
 
@@ -1073,7 +1084,7 @@ function LogTab({ data, act, notify, onReport }) {
           <h3 className="px-1 text-xs font-extrabold text-muted">{dayHeading(d.date)}</h3>
           <Card>
             <ul className="divide-y divide-line">
-              {d.items.map((t) => <TxRow key={t.id} t={t} c={data.catMap[t.catId]} onDelete={() => { act.delTx(t.id); notify('حُذفت العملية وأُعيد المبلغ للبند'); }} />)}
+              {d.items.map((t) => <TxRow key={t.id} t={t} c={data.catMap[t.catId]} cardName={data.meta.cardName} onDelete={() => { act.delTx(t.id); notify('حُذفت العملية وأُعيد المبلغ للبند'); }} />)}
             </ul>
           </Card>
         </section>
@@ -1102,7 +1113,8 @@ function LogTab({ data, act, notify, onReport }) {
   );
 }
 
-function TxRow({ t, c, onDelete }) {
+function TxRow({ t, c, cardName, onDelete }) {
+  const type = txType(t);
   const [confirm, setConfirm] = useState(false);
   useEffect(() => { if (!confirm) return; const x = setTimeout(() => setConfirm(false), 3000); return () => clearTimeout(x); }, [confirm]);
   const Icon = ITEM_ICONS[c?.id] || Tag;
@@ -1110,10 +1122,14 @@ function TxRow({ t, c, onDelete }) {
     <li className="flex items-center gap-3 px-4 py-2.5">
       <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-surface2 text-muted"><Icon size={17} /></div>
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5"><span className="truncate font-bold">{c?.name || 'بند محذوف'}</span><AccTag id={t.account} /></div>
+        <div className="flex items-center gap-1.5">
+          <span className="truncate font-bold">{type === 'transfer' ? `تحويل: ${cardName(t.account)} ← ${cardName(t.to)}` : c?.name || 'بند محذوف'}</span>
+          {type !== 'transfer' && <AccTag id={t.account} />}
+        </div>
+        {type !== 'expense' && <p className="tx-type text-[11px] font-bold text-accent">{TX_TYPES[type]}{type === 'transfer' ? ' · لا يؤثر على الرصيد' : ' · يعود للرصيد'}</p>}
         {t.note && <p className="truncate text-xs text-muted">{t.note}</p>}
       </div>
-      <span className="text-[15px] font-extrabold"><Money v={t.amount} sign="-" /></span>
+      <span className={`text-[15px] font-extrabold ${type === 'withdrawal' || type === 'refund' ? 'text-good' : type === 'transfer' ? 'text-muted' : ''}`}><Money v={t.amount} sign={type === 'expense' ? '-' : type === 'transfer' ? '' : '+'} /></span>
       {confirm
         ? <button onClick={onDelete} className="h-9 shrink-0 rounded-xl bg-bad px-2.5 text-xs font-bold text-white">تأكيد</button>
         : <button onClick={() => setConfirm(true)} aria-label="حذف العملية" className="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-muted hover:bg-bad/10 hover:text-bad"><Trash2 size={16} /></button>}
@@ -1123,7 +1139,11 @@ function TxRow({ t, c, onDelete }) {
 
 // ================= نافذة التسجيل =================
 function EntrySheet({ cats, initial, onSave, onClose }) {
+  const [type, setType] = useState('expense');
   const [catId, setCatId] = useState(initial || '');
+  const { cards } = useMeta();
+  const [from, setFrom] = useState(cards[0]?.id || '');
+  const [to, setTo] = useState(cards[1]?.id || '');
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(todayISO());
   const [note, setNote] = useState('');
@@ -1133,13 +1153,20 @@ function EntrySheet({ cats, initial, onSave, onClose }) {
   useModal(onClose);
 
   const a = parseFloat(amount);
-  const after = cat && !isNaN(a) && a > 0 ? round3(cat.remaining - a) : null;
+  const back = type === 'withdrawal' || type === 'refund';
+  const after = cat && type !== 'transfer' && !isNaN(a) && a > 0 ? round3(cat.remaining + (back ? a : -a)) : null;
+  // السحب يكون من بند ادخار أو صندوق طوارئ فقط
+  const options = type === 'withdrawal' ? cats.filter((c) => itemFund(c) !== 'expense') : cats;
   const submit = (e) => {
     e.preventDefault();
-    if (!cat) return setErr('اختر البند.');
     if (isNaN(a) || a <= 0) return setErr('أدخل مبلغاً أكبر من صفر.');
     if (!date) return setErr('اختر التاريخ.');
-    onSave({ catId: cat.id, account: cat.account, amount: round3(a), date, note: note.trim() }, cat.name);
+    if (type === 'transfer') {
+      if (!from || !to || from === to) return setErr('اختر حسابين مختلفين للتحويل.');
+      return onSave({ type, catId: null, account: from, to, amount: round3(a), date, note: note.trim() }, 'تحويل داخلي');
+    }
+    if (!cat || (type === 'withdrawal' && itemFund(cat) === 'expense')) return setErr(type === 'withdrawal' ? 'اختر بند ادخار أو صندوق طوارئ.' : 'اختر البند.');
+    onSave({ ...(type === 'expense' ? {} : { type }), catId: cat.id, account: cat.account, amount: round3(a), date, note: note.trim() }, cat.name);
   };
 
   return (
@@ -1152,6 +1179,13 @@ function EntrySheet({ cats, initial, onSave, onClose }) {
           <h2 id="sheet-title" className="text-xl font-extrabold">تسجيل مصروف</h2>
           <button type="button" onClick={onClose} aria-label="إغلاق" className="grid h-10 w-10 place-items-center rounded-full bg-surface2 text-muted"><X size={20} /></button>
         </div>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="f-type" className="text-sm font-bold text-muted">نوع العملية</label>
+          <select id="f-type" value={type} onChange={(e) => { setType(e.target.value); setErr(''); }} className="input font-bold">
+            {Object.entries(TX_TYPES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+          {type !== 'expense' && <p className="text-[11px] text-muted">{type === 'transfer' ? 'تحويل بين حساباتك الشخصية: لا يُحتسب مصروفاً ولا دخلاً، ولا يغيّر الرصيد.' : type === 'withdrawal' ? 'مبلغ يعود من حساب الادخار أو صندوق الطوارئ إلى الميزانية: يزيد الرصيد ويُنقص المدخر.' : 'مبلغ مسترجع لمصروف سابق: يزيد الرصيد ويُنقص مصروف البند.'}</p>}
+        </div>
 
         <div className="flex flex-col gap-1.5">
           <label htmlFor="f-amount" className="text-sm font-bold text-muted">المبلغ</label>
@@ -1162,13 +1196,21 @@ function EntrySheet({ cats, initial, onSave, onClose }) {
           </div>
         </div>
 
+        {type === 'transfer' ? (
+          <div className="grid grid-cols-2 gap-2">
+            <div className="flex flex-col gap-1.5"><label htmlFor="f-from" className="text-sm font-bold text-muted">من حساب</label>
+              <select id="f-from" value={from} onChange={(e) => setFrom(e.target.value)} className="input font-bold">{cards.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+            <div className="flex flex-col gap-1.5"><label htmlFor="f-to" className="text-sm font-bold text-muted">إلى حساب</label>
+              <select id="f-to" value={to} onChange={(e) => setTo(e.target.value)} className="input font-bold">{cards.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+          </div>
+        ) : (
         <div className="flex flex-col gap-1.5">
           <label htmlFor="f-cat" className="text-sm font-bold text-muted">البند</label>
           <select id="f-cat" value={catId} onChange={(e) => { setCatId(e.target.value); setErr(''); }} className="input font-bold">
             <option value="" disabled>اختر البند…</option>
             {sections.map((g) => (
               <optgroup key={g.id} label={g.name}>
-                {cats.filter((c) => c.group === g.id).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                {options.filter((c) => c.group === g.id).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </optgroup>
             ))}
           </select>
@@ -1180,6 +1222,7 @@ function EntrySheet({ cats, initial, onSave, onClose }) {
             </div>
           )}
         </div>
+        )}
 
         <div className="flex flex-col gap-1.5">
           <label htmlFor="f-date" className="text-sm font-bold text-muted">التاريخ</label>
@@ -1192,7 +1235,7 @@ function EntrySheet({ cats, initial, onSave, onClose }) {
 
         {err && <p className="text-sm font-bold text-bad" role="alert">{err}</p>}
         <button type="submit" className="flex h-14 items-center justify-center gap-2 rounded-2xl bg-accent text-lg font-extrabold text-white active:scale-[0.99]">
-          <Check size={22} strokeWidth={2.8} />حفظ وخصم المبلغ
+          <Check size={22} strokeWidth={2.8} />{type === 'transfer' ? 'حفظ التحويل' : type === 'expense' ? 'حفظ وخصم المبلغ' : 'حفظ وإعادة المبلغ'}
         </button>
       </form>
     </div>
@@ -1218,7 +1261,7 @@ function ReportModal({ data, store, mode: initialMode, onClose, notify }) {
     setXl(true);
     try {
       const month = store.months.find((m) => m.id === store.activeId);
-      const blob = await (mode === 'year' ? annualWorkbook(store, data.period) : monthWorkbook(month, data.meta.cardName, data.meta.sectionName, todayISO()));
+      const blob = await (mode === 'year' ? annualWorkbook(store, data.period) : monthWorkbook(month, data.meta.cardName, data.meta.sectionName, todayISO(), data.summary));
       const r = await shareOrDownload(blob, `${base}.xlsx`, data.label);
       if (r === 'downloaded') notify('تم تنزيل ملف Excel');
     } catch (e) { notify('تعذّر إنشاء ملف Excel'); } finally { setXl(false); }

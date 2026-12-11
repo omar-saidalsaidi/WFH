@@ -1,10 +1,10 @@
-// «إدارة الادخار» (صفحة الأدوات): بنود الادخار للشهر المفتوح — نفس الحسابات الحالية دون أي منطق جديد.
-// الادخار يبقى بنداً عادياً في فئته (يُسجَّل عليه الدفع كالمعتاد ويدخل في المصروف الفعلي والتقارير).
+// «إدارة الادخار» (صفحة الأدوات): بنود الادخار وصندوق الطوارئ للشهر المفتوح، من الملخص المركزي monthSummary.
+// التحويل إليها يُسجَّل على البند كالمعتاد، ويُحسب مالاً محتجزاً لا مصروفاً استهلاكياً.
 import React, { useMemo, useState } from 'react';
 import { Check, Pencil, Palette, PiggyBank } from 'lucide-react';
 import { Card, RemainChip, RemainBar, useIsDark } from './ui.jsx';
 import { fmtShort, todayISO } from './data.js';
-import { monthSummary, isSavingItem, remainingInfo, sumOMR, toBaisa } from './finance.js';
+import { monthSummary, remainingInfo, sumOMR, toBaisa, currentCycle, FUNDS, pct2 } from './finance.js';
 import { surfaceFor } from './colors.js';
 import { ColorPicker } from './colorView.jsx';
 import { ForecastCard } from './features.jsx';
@@ -13,10 +13,12 @@ const monthName = (l) => (l || '').replace(/^راتب شهر /, '');
 
 export function SavingsManager({ month, store, act, notify }) {
   const dark = useIsDark();
-  const s = useMemo(() => monthSummary(month, todayISO()), [month]);
-  const items = s.items.filter((i) => isSavingItem(i) && !i.archived);
-  const planned = sumOMR(items, (i) => i.planned);
-  const paid = sumOMR(items, (i) => i.paid);
+  const s = useMemo(() => monthSummary(month, todayISO(), { current: currentCycle(store, todayISO())?.id === month.id }), [month, store]);
+  // بطاقة الادخار للبنود من نوع «ادخار»؛ وصندوق الطوارئ يظهر مستقلاً، والقائمة تضم الاثنين
+  const items = s.items.filter((i) => i.fund !== 'expense' && !i.archived);
+  const savingItems = items.filter((i) => i.fund === 'saving');
+  const planned = sumOMR(savingItems, (i) => i.planned);
+  const paid = s.saving;
   const rem = remainingInfo(planned, paid);
   const [edit, setEdit] = useState(null);
   const [color, setColor] = useState(null);
@@ -35,7 +37,12 @@ export function SavingsManager({ month, store, act, notify }) {
           <div className="rounded-xl bg-good/10 py-2"><dt className="text-muted">الادخار الفعلي</dt><dd className="text-base font-extrabold text-good">{fmtShort(paid)}</dd></div>
           <div className="rounded-xl bg-surface2 py-2"><dt className="text-muted">المتبقي</dt><dd className={`text-base font-extrabold ${rem.remaining < 0 ? 'text-bad' : ''}`} dir="ltr">{fmtShort(rem.remaining)}</dd></div>
         </dl>
-        {items.length === 0 && <p className="rounded-xl bg-surface2 px-3 py-2.5 text-sm text-muted">لا يوجد بند ادخار في هذا الشهر. فعّل «بند ادخار» من نافذة تعديل أي بند في الصفحة الرئيسية.</p>}
+        <dl className="savings-totals num grid grid-cols-3 gap-2 text-center text-[11px]">
+          <div className="rounded-xl bg-surface2 py-2"><dt className="text-muted">صندوق الطوارئ</dt><dd className="text-base font-extrabold">{fmtShort(s.emergency)}</dd></div>
+          <div className="rounded-xl bg-good/10 py-2"><dt className="text-muted">إجمالي المدخر والمحتجز</dt><dd className="text-base font-extrabold text-good">{fmtShort(s.held)}</dd></div>
+          <div className="rounded-xl bg-surface2 py-2"><dt className="text-muted">من إجمالي الدخل</dt><dd className="text-base font-extrabold">{pct2(s.savingRate)}</dd></div>
+        </dl>
+        {items.length === 0 && <p className="rounded-xl bg-surface2 px-3 py-2.5 text-sm text-muted">لا يوجد بند ادخار أو صندوق طوارئ في هذا الشهر. اختر «نوع البند المالي» من نافذة تعديل البند في الصفحة الرئيسية.</p>}
       </Card>
 
       {items.map((i) => {
@@ -45,7 +52,7 @@ export function SavingsManager({ month, store, act, notify }) {
             <div className="flex items-center gap-2">
               <div className="min-w-0 flex-1">
                 <p className="truncate font-extrabold text-ink">{i.name}</p>
-                <p className="text-[11px] text-muted">{(month.sections.find((x) => x.id === i.group) || {}).name || ''}</p>
+                <p className="text-[11px] text-muted">{FUNDS[i.fund]} · {(month.sections.find((x) => x.id === i.group) || {}).name || ''}</p>
               </div>
               <RemainChip rem={i.rem} dark={dark} />
               <div className="flex flex-col">

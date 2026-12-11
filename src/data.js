@@ -140,12 +140,14 @@ export function normalizeSettings(x) {
   const cc = s.cardColors && typeof s.cardColors === 'object' ? s.cardColors : {};
   const day = Number(s.payDay);
   const lim = Number(s.spendLimit);
+  const safe = Number(s.safeBalance);
   return {
     cardColors: { salary: typeof cc.salary === 'string' ? cc.salary : null, balance: typeof cc.balance === 'string' ? cc.balance : null },
     payDay: Number.isInteger(day) && day >= 1 && day <= 31 ? day : 23,
     spendLimit: Number.isFinite(lim) && lim > 0 ? Math.round(lim * 1000) / 1000 : 650,
     sortModes: s.sortModes && typeof s.sortModes === 'object' ? { ...s.sortModes } : {},
     critical: normalizeCritical(s.critical),
+    safeBalance: Number.isFinite(safe) && safe > 0 ? Math.round(safe * 1000) / 1000 : 0, // حد السيولة الآمنة (0 = معطّل)
   };
 }
 

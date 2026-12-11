@@ -23,11 +23,14 @@ test('المتبقي بعد المخصصات منفصل عن الرصيد الف
   const m = month({ transactions: [tx('fuel', 100)] });
   const s = monthSummary(m, '2026-11-05');
   assert.equal(s.balance, 660, 'الفعلي: 760 − 100');
-  // الملتزم به: بنزين max(80,100)=100 + أكل max(570,0)=570 = 670 => 760 − 670 = 90
-  assert.equal(s.afterAllocations, 90);
-  // عملية لبند محذوف تُحتسب مرة واحدة
+  // (مراجعة 2026-12) المتبقي بعد المخصصات = المتاح − إجمالي المخصصات فقط: 760 − 650 = 110.
+  // التجاوز (100 − 80) يظهر في الرصيد الفعلي والمتبقي من المخصصات، ولا يُخصم من هذا المؤشر.
+  assert.equal(s.afterAllocations, 110);
+  assert.equal(s.allocRemaining, 550, '650 − 100');
+  // عملية لبند محذوف لا تغيّر المخصصات، لكنها تخصم من الرصيد الفعلي مرة واحدة
   const s2 = monthSummary(month({ transactions: [tx('gone', 10)] }), '2026-11-05');
-  assert.equal(s2.afterAllocations, 760 - 650 - 10);
+  assert.equal(s2.afterAllocations, 760 - 650);
+  assert.equal(s2.balance, 750);
 });
 
 test('النسبة المتبقية: 100، 75، 50، 20، 0، وسالبة', () => {

@@ -219,7 +219,7 @@ const TOOL_GROUPS = [
   { title: 'محاكي التوفير', tools: [{ id: 'simulator', title: 'محاكي التوفير', sub: 'أثر خفض المصروفات المرنة بنسبة أو مبلغ', icon: Calculator }] },
   { title: 'حدود الإنفاق والتنبيهات الحرجة', tools: [{ id: 'critical', title: 'حدود الإنفاق والتنبيهات الحرجة', sub: 'حد الأكل اليومي (3٪) والبنزين الأسبوعي (15 ر.ع)', icon: Siren }] },
   { title: 'الإعدادات والأدوات الحالية', tools: [
-    { id: 'settings', title: 'إعدادات الراتب والمظهر', sub: 'يوم صرف الراتب، حد التنبيه للمصروف، وألوان البطاقات', icon: Settings2 },
+    { id: 'settings', title: 'إعدادات الراتب والمظهر', sub: 'يوم صرف الراتب، حد التنبيه للمصروف، حد السيولة الآمنة، وألوان البطاقات', icon: Settings2 },
     { id: 'debts', title: 'الديون والالتزامات', sub: 'الرصيد المتبقي والأقساط وتاريخ الانتهاء', icon: HandCoins },
     { id: 'goals', title: 'أهداف الادخار', sub: 'نسبة الإنجاز والمطلوب شهرياً', icon: Target },
     { id: 'scenario', title: 'محاكاة السيناريوهات', sub: 'جرّب تغييرات دون المساس ببياناتك', icon: FlaskConical },
@@ -718,6 +718,14 @@ function SalarySettings({ store, act, notify }) {
   const [err, setErr] = useState('');
   const [lim, setLim] = useState(String(st.spendLimit));
   const [limErr, setLimErr] = useState('');
+  const [safe, setSafe] = useState(st.safeBalance ? String(st.safeBalance) : '');
+  const [safeErr, setSafeErr] = useState('');
+  const saveSafe = () => {
+    const n = safe === '' ? 0 : parseFloat(safe);
+    if (isNaN(n) || n < 0) return setSafeErr('أدخل مبلغاً صفراً أو أكثر.');
+    const v = Math.round(n * 1000) / 1000;
+    act.setSettings({ safeBalance: v }); setSafeErr(''); notify(v ? `حد السيولة الآمنة: ${v.toFixed(3)} ر.ع` : 'أُوقف تنبيه حد السيولة الآمنة');
+  };
   const saveLim = () => {
     const n = parseFloat(lim);
     if (isNaN(n) || n <= 0) return setLimErr('أدخل مبلغاً أكبر من صفر.');
@@ -754,6 +762,18 @@ function SalarySettings({ store, act, notify }) {
         </Field>
         {limErr && <p className="text-sm font-bold text-bad" role="alert">{limErr}</p>}
         {st.spendLimit !== DEFAULT_SPEND_LIMIT && <button type="button" onClick={resetLim} className="h-10 rounded-xl border border-line text-sm font-bold text-accent">استعادة الحد الافتراضي (650 ر.ع)</button>}
+      </Card>
+      <Card className="flex flex-col gap-3 p-4">
+        <Field label="حد السيولة الآمنة" htmlFor="set-safe-balance" hint="تنبيه هادئ في مركز التنبيهات إذا انخفض الرصيد الفعلي المتاح للصرف عن هذا المبلغ في الدورة الجارية. اتركه فارغاً أو صفراً لإيقافه.">
+          <div className="flex gap-2">
+            <div className="relative min-w-0 flex-1">
+              <input id="set-safe-balance" type="number" inputMode="decimal" min="0" step="0.001" value={safe} onChange={(e) => { setSafe(e.target.value); setSafeErr(''); }} placeholder="غير مفعّل" className="input num pe-4 ps-12 text-lg font-bold" />
+              <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-sm font-bold text-muted">ر.ع</span>
+            </div>
+            <button type="button" onClick={saveSafe} className="h-12 shrink-0 rounded-2xl bg-accent px-5 font-bold text-white">حفظ</button>
+          </div>
+        </Field>
+        {safeErr && <p className="text-sm font-bold text-bad" role="alert">{safeErr}</p>}
       </Card>
       <Card className="flex flex-col gap-2 p-4">
         <p className="font-extrabold">ألوان البطاقتين الرئيسيتين</p>

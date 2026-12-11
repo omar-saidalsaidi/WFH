@@ -5,12 +5,27 @@
 // - إذا زالت الحالة ثم عادت، يُنشأ تنبيه جديد بمعرّف جديد.
 // - قراءة التنبيه أو حذفه لا يمسان البيانات المالية ولا التحذيرات الظاهرة في اللوحة.
 // يُحفظ في مفتاح مستقل عن البيانات المالية، وبحد أقصى للسجل.
-import { monthAlerts, monthSummary, spendWarning } from './finance.js';
+import { monthAlerts, monthSummary, spendWarning, currentCycle, checkSummary, txType } from './finance.js';
 import { salaryCountdown } from './schedule.js';
 
 export const NOTIF_KEY = 'salary-tracker-omr-notifications';
 export const MAX_ITEMS = 60;
 export const SALARY_SOON_DAYS = 3;
+export const SAVING_CHECK_DAYS = 5; // تذكير مخصص الادخار غير المنفذ قبل الراتب القادم بخمسة أيام
+export const DUP_WINDOW_MS = 10 * 60 * 1000;
+
+// عمليات متطابقة (البند والنوع والمبلغ والتاريخ والبطاقة والملاحظة) سُجّلت خلال عشر دقائق: يُرجَّح أنها مكررة
+export function findDuplicates(month) {
+  const seen = new Map();
+  const out = [];
+  for (const t of [...month.transactions].sort((a, b) => (a.created || 0) - (b.created || 0))) {
+    const sig = [t.catId, txType(t), t.amount, t.date, t.account || '', t.to || '', (t.note || '').trim()].join('|');
+    const prev = seen.get(sig);
+    if (prev && Math.abs((t.created || 0) - (prev.created || 0)) <= DUP_WINDOW_MS) out.push([prev, t]);
+    seen.set(sig, t);
+  }
+  return out;
+}
 
 export const emptyNotifState = () => ({ v: 1, items: [], active: {}, seq: 0, peak: {}, hidden: {} });
 
@@ -36,14 +51,32 @@ const pad = (n) => String(n).padStart(2, '0');
 export function computeConditions(store, today) {
   const out = [];
   const iso = `${today.y}-${pad(today.m)}-${pad(today.d)}`;
-  const period = iso.slice(0, 7);
-  const month = store.months.find((m) => m.period === period);
+  // الدورة المالية الجارية (قد تمتد بين شهرين ميلاديين)، لا الشهر الميلادي فقط
+  const month = currentCycle(store, iso);
+  const period = month ? month.period : iso.slice(0, 7);
   if (month) {
-    const s = monthSummary(month, iso);
+    const s = monthSummary(month, iso, { current: true });
     const limit = store.settings?.spendLimit ?? 650;
     const sw = spendWarning(s.paid, limit);
     if (sw.over) out.push({ key: `spend:${period}`, kind: 'spend', level: 'bad', title: 'تجاوز حد الإنفاق', desc: `المصروف الفعلي ${f3(s.paid)} ر.ع تجاوز الحد ${f3(limit)} بمقدار ${f3(sw.excess)} ر.ع.` });
     if (s.balance < 0) out.push({ key: `deficit:${period}`, kind: 'deficit', level: 'bad', title: 'عجز في الرصيد', desc: `المصروف الفعلي تجاوز إجمالي الدخل بمقدار ${f(-s.balance)} ر.ع.` });
+    // تنبيهات المراجعة المالية (غير مزعجة: مستوى «تنبيه» أو «معلومة»)
+    if (s.overAllocated) out.push({ key: `alloc:${period}`, kind: 'alloc', level: 'warn', title: 'المخصصات أكبر من الأموال المتاحة', desc: `إجمالي المخصصات ${f3(s.planned)} ر.ع يتجاوز الأموال المتاحة ${f3(s.available)} ر.ع بمقدار ${f3(-s.afterAllocations)} ر.ع (التغطية ${f(Math.round(s.coverage * 10000) / 100)}٪).` });
+    const safe = store.settings?.safeBalance || 0;
+    if (safe > 0 && s.balance < safe) out.push({ key: `liquidity:${period}`, kind: 'liquidity', level: 'warn', title: 'الرصيد أقل من حد السيولة الآمنة', desc: `الرصيد الفعلي المتاح ${f3(s.balance)} ر.ع أقل من الحد الآمن ${f3(safe)} ر.ع.` });
+    const cd = salaryCountdown(today, store.settings?.payDay ?? 23);
+    if (cd.daysLeft <= SAVING_CHECK_DAYS) {
+      for (const i of s.items) {
+        if (i.fund === 'expense' || i.archived || !(i.planned > 0) || i.paid >= i.planned) continue;
+        out.push({ key: `saveMiss:${period}:${i.id}`, kind: 'saveMiss', level: 'info', title: `مخصص «${i.name}» لم يُنفَّذ بالكامل`, desc: `حُوِّل ${f3(i.paid)} من ${f3(i.planned)} ر.ع، والمتبقي ${f3(i.planned - i.paid)} ر.ع قبل الراتب القادم.` });
+      }
+    }
+    for (const [a, b] of findDuplicates(month)) {
+      const name = month.categories.find((c) => c.id === b.catId)?.name || 'تحويل داخلي';
+      out.push({ key: `dup:${period}:${a.id}:${b.id}`, kind: 'dup', level: 'warn', title: 'عملية مكررة محتملة', desc: `«${name}» ${f3(b.amount)} ر.ع بتاريخ ${arDate(b.date)} سُجّلت مرتين متتاليتين. احذف المكررة من «السجل» إن لم تكن مقصودة.` });
+    }
+    const bad = checkSummary(s);
+    if (bad.length) out.push({ key: `mismatch:${period}`, kind: 'mismatch', level: 'bad', title: 'عدم تطابق في المؤشرات المالية', desc: `تعذّر التحقق من: ${bad.join('، ')}. لم تُعدَّل أي بيانات.` });
     for (const a of monthAlerts(month, store, iso)) {
       if (a.kind === 'over') out.push({ key: `over:${period}:${a.itemId}`, kind: 'over', level: 'bad', title: `«${a.name}» تجاوز ميزانيته`, desc: a.pct != null ? `تجاوز المخصص بمقدار ${f(a.amount)} ر.ع.` : `صُرف ${f(a.amount)} ر.ع دون مخصص.` });
       else if (a.kind === 'near') out.push({ key: `near:${period}:${a.itemId}`, kind: 'near', level: 'warn', title: `«${a.name}» قارب على النفاد`, desc: `صُرف ${Math.round(a.pct * 100)}٪ من المخصص، والمتبقي ${f(a.amount)} ر.ع.` });

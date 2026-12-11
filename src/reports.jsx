@@ -1,8 +1,8 @@
 // محتوى التقارير (يُعرض في النافذة ويُحوَّل إلى PDF ويُطبع)
 // الرسوم مبنية بعناصر HTML بسيطة حتى تظهر بدقة في PDF
 import React from 'react';
-import { fmt, fmtShort, dateLabel, todayISO } from './data.js';
-import { annualSeries, r3, remainingInfo, sumOMR, pctLabel } from './finance.js';
+import { fmt, fmt3, fmtShort, dateLabel, todayISO } from './data.js';
+import { annualSeries, r3, remainingInfo, sumOMR, pctLabel, txType, TX_TYPES, pct2 } from './finance.js';
 import { analyzeSpending } from './insights.js';
 
 const pct = (x) => (x == null ? '—' : `${Math.round(x * 100)}٪`);
@@ -25,7 +25,7 @@ function Tiles({ items }) {
       {items.map(([k, v, tone]) => (
         <div key={k} className={`pdf-avoid rounded-xl border border-line px-3 py-2 ${tone === 'good' ? 'bg-good/5' : tone === 'bad' ? 'bg-bad/5' : ''}`}>
           <p className="text-[11px] text-muted">{k}</p>
-          <p className={`num text-lg font-extrabold ${tone === 'bad' ? 'text-bad' : ''}`}>{typeof v === 'string' ? v : fmt(v)} {typeof v !== 'string' && <span className="text-[10px] text-muted">ر.ع</span>}</p>
+          <p className={`num text-lg font-extrabold ${tone === 'bad' ? 'text-bad' : ''}`}>{typeof v === 'string' ? v : fmt3(v)} {typeof v !== 'string' && <span className="text-[10px] text-muted">ر.ع</span>}</p>
         </div>
       ))}
     </div>
@@ -78,12 +78,22 @@ export function MonthReport({ data, store, includeAnalysis }) {
         ['إجمالي الدخل الإضافي', s.extraIncome],
         ['إجمالي الدخل', s.totalIncome],
         ['الرصيد المرحّل', s.carryIn ? signed(s.carryIn) : '0'],
-        ['المخصص (الموزع)', s.planned],
-        ['المصروف الفعلي', s.paid],
-        ['الرصيد الفعلي المتاح', s.balance, s.balance < 0 ? 'bad' : 'good'],
+        ['إجمالي الأموال المتاحة', s.available],
+        ['إجمالي المخصصات', s.planned],
+        ['المصروفات والتحويلات (صافي)', s.paid],
+        ['الرصيد الفعلي المتاح للصرف', s.balance, s.balance < 0 ? 'bad' : 'good'],
         ['المتبقي بعد المخصصات', s.afterAllocations, s.afterAllocations < 0 ? 'bad' : 'good'],
-        [s.isPast ? 'رصيد نهاية الشهر' : 'المتوقع نهاية الشهر', s.forecast, s.forecast < 0 ? 'bad' : ''],
-        ['الادخار (المدفوع لبنود الادخار)', s.saved, 'good'],
+        ['صافي المتبقي من المخصصات', s.allocRemaining, s.allocRemaining < 0 ? 'bad' : ''],
+        ['نسبة تغطية المخصصات', s.coverage == null ? '—' : pct2(s.coverage), s.coverage != null && s.coverage < 1 ? 'bad' : ''],
+        [s.isPast ? 'رصيد نهاية الشهر' : 'المتوقع نهاية الدورة إن صُرفت بقية المخصصات', s.forecast, s.forecast < 0 ? 'bad' : ''],
+      ]} />
+      <h2 className="mt-4 mb-2 text-sm font-extrabold">الادخار والمبالغ المحتجزة</h2>
+      <Tiles items={[
+        ['الادخار الفعلي', s.saving, 'good'],
+        ['صندوق الطوارئ', s.emergency, 'good'],
+        ['إجمالي المدخر والمحتجز', s.held, 'good'],
+        ['نسبة الادخار الشاملة من الدخل', s.savingRate == null ? '—' : pct2(s.savingRate), 'good'],
+        ['المصروفات الفعلية باستثناء الادخار والطوارئ', s.consumption],
       ]} />
       {s.paid > s.available && <p className="mt-2 rounded-xl bg-bad/10 px-3 py-2 text-sm font-bold text-bad">عجز: تجاوز المصروف الفعلي إجمالي الدخل بـ <span className="num">{fmtShort(s.paid - s.available)}</span> ر.ع</p>}
 
@@ -137,7 +147,7 @@ export function MonthReport({ data, store, includeAnalysis }) {
           <thead><tr><th>التاريخ</th><th>البند</th><th>ملاحظة</th><th>المبلغ</th></tr></thead>
           <tbody>
             {data.history.map((t) => (
-              <tr key={t.id}><td className="num whitespace-nowrap">{dateLabel(t.date)}</td><td>{data.catMap[t.catId]?.name || 'بند محذوف'}</td><td className="text-muted">{t.note}</td><td className="num font-bold">{fmt(t.amount)}</td></tr>
+              <tr key={t.id}><td className="num whitespace-nowrap">{dateLabel(t.date)}</td><td>{txType(t) === 'transfer' ? 'تحويل داخلي' : data.catMap[t.catId]?.name || 'بند محذوف'}{txType(t) !== 'expense' && txType(t) !== 'transfer' ? ` (${TX_TYPES[txType(t)]})` : ''}</td><td className="text-muted">{t.note}</td><td className="num font-bold" dir="ltr">{txType(t) === 'withdrawal' || txType(t) === 'refund' ? '+' : ''}{fmt(t.amount)}</td></tr>
             ))}
             {data.history.length === 0 && <tr><td colSpan={4} className="text-center text-muted">لا توجد عمليات</td></tr>}
           </tbody>
@@ -228,7 +238,7 @@ export function AnnualReport({ store, endPeriod, title }) {
       </div>
       <h2 className="mt-5 mb-2 text-sm font-extrabold">أكثر البنود استهلاكاً</h2>
       <PlanBars paidOnly rows={a.top.map((t) => ({ name: t.name, planned: 0, paid: t.paid }))} />
-      <p className="mt-4 text-center text-[10px] text-muted">جميع المبالغ بالريال العماني · الفائض = الراتب + الدخل الإضافي − المدفوع · الادخار = المدفوع على بنود الادخار</p>
+      <p className="mt-4 text-center text-[10px] text-muted">جميع المبالغ بالريال العماني · الفائض = الراتب + الدخل الإضافي − المدفوع · الادخار = صافي المحوّل إلى بنود الادخار وصندوق الطوارئ</p>
     </>
   );
 }
