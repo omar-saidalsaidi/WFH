@@ -16,7 +16,8 @@ let failed = 0, passed = 0;
 const check = (name, cond, extra = '') => { if (cond) { passed++; console.log(`  ✓ ${name}`); } else { failed++; console.log(`  ✗ ${name} ${extra}`); } };
 
 const pad = (n) => String(n).padStart(2, '0');
-const now = new Date();
+// تاريخ ثابت داخل دورة راتب الشهر نفسه (26 نوفمبر ضمن 23 نوفمبر – 22 ديسمبر) حتى لا تعتمد النتائج على يوم التشغيل
+const now = new Date('2026-11-26T10:00:00+04:00');
 const P = `${now.getFullYear()}-${pad(now.getMonth() + 1)}`;
 const prevP = (() => { const d = new Date(now.getFullYear(), now.getMonth() - 1, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; })();
 const today = `${P}-${pad(now.getDate())}`;
@@ -52,6 +53,7 @@ const v4 = {
 const b = await chromium.launch();
 const ctx = await b.newContext({ ...devices['iPhone 13'], deviceScaleFactor: 1, acceptDownloads: true });
 const p = await ctx.newPage();
+await p.clock.setFixedTime(now);
 const errs = [];
 p.on('pageerror', (e) => errs.push(e.message));
 p.on('console', (m) => m.type() === 'error' && errs.push(m.text()));

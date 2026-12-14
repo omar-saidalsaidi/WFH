@@ -163,7 +163,10 @@ test('دورة الراتب تمتد بين شهرين: راتب نوفمبر ه
   const st = novStore();
   assert.equal(currentCycle(st, '2026-12-11').id, 'nov');
   st.months.push({ ...novMonth(), id: 'dec', period: '2026-12', transactions: [], incomes: [] });
-  assert.equal(currentCycle(st, '2026-12-11').id, 'dec');
+  // سجل ديسمبر موجود، لكن 11 ديسمبر ما زال ضمن دورة راتب نوفمبر (23 نوفمبر – 22 ديسمبر)
+  assert.equal(currentCycle(st, '2026-12-11').id, 'nov');
+  assert.equal(currentCycle(st, '2026-12-22').id, 'nov');
+  assert.equal(currentCycle(st, '2026-12-23').id, 'dec');
   assert.equal(currentCycle(st, '2026-11-30').id, 'nov');
   const s = monthSummary(novMonth(), TODAY, { current: true });
   assert.equal(s.isCurrent, true); assert.equal(s.isPast, false);

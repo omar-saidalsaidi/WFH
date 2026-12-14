@@ -3,7 +3,8 @@
 import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { novStore, EXPECTED } from './fixtures/nov2026.mjs';
+import { novStore, novMonth, EXPECTED } from './fixtures/nov2026.mjs';
+import { monthSummary, cycleOpts } from '../src/finance.js';
 
 const require = createRequire(import.meta.url);
 const { chromium, devices } = require('playwright');
@@ -66,8 +67,9 @@ for (const [k, label] of [['totalIncome', 'إجمالي الدخل'], ['availabl
 }
 const want = { totalIncome: '791.899', available: '791.899', planned: '881.000', paid: '778.332', balance: '13.567', afterAllocations: '-89.101', allocRemaining: '102.668', coverage: '89.89٪', saving: '50.000', emergency: '100.000', held: '150.000', savingRate: '18.94٪', consumption: '628.332' };
 for (const [k, v] of Object.entries(want)) check(`التقرير: ${k} = ${v}`, R[k] === v, `(${R[k]})`);
-// −118.913 = الرصيد 13.567 − ما لم يُصرف من مخصص كل بند (132.480): توقّع نهاية الدورة، وليس «المتبقي بعد المخصصات»
-check('−118.913 يظهر فقط كتوقع نهاية الدورة (13.567 − 132.480)', (await tile(p, 'المتوقع نهاية الدورة إن صُرفت بقية المخصصات')) === '-118.913' && (flat(await p.locator('article').innerText()).match(/118\.913/g) || []).length === 1);
+// توقّع نهاية الدورة = الرصيد 13.567 − ما لم يُصرف من مخصص كل بند (ووتيرة الصرف اليومية بأيام دورة الراتب). ليس «المتبقي بعد المخصصات»
+const fc = monthSummary(novMonth(), '2026-12-11', cycleOpts(novStore(), novMonth(), '2026-12-11')).forecast.toFixed(3);
+check(`توقع نهاية الدورة من الوحدة نفسها (${fc})، و−118.913 لا يظهر كمتبقٍ بعد المخصصات`, (await tile(p, 'المتوقع نهاية الدورة إن صُرفت بقية المخصصات')) === fc && (await tile(p, 'المتبقي بعد المخصصات')) === '-89.101', `(${await tile(p, 'المتوقع نهاية الدورة إن صُرفت بقية المخصصات')})`);
 // Excel من الملخص نفسه
 const dl = p.waitForEvent('download', { timeout: 60000 });
 await p.getByRole('button', { name: 'Excel' }).click(); await p.clock.runFor(2500);

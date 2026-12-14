@@ -148,6 +148,10 @@ export function normalizeSettings(x) {
     sortModes: s.sortModes && typeof s.sortModes === 'object' ? { ...s.sortModes } : {},
     critical: normalizeCritical(s.critical),
     safeBalance: Number.isFinite(safe) && safe > 0 ? Math.round(safe * 1000) / 1000 : 0, // حد السيولة الآمنة (0 = معطّل)
+    // إذا صادف يوم الصرف عطلة: before يُقدَّم (افتراضي) · after يؤجَّل · none بلا تعديل
+    payShift: ['before', 'after', 'none'].includes(s.payShift) ? s.payShift : 'before',
+    // العطل الرسمية التي يحددها المستخدم (تواريخ YYYY-MM-DD)؛ الجمعة والسبت عطلة أسبوعية دائماً
+    holidays: Array.isArray(s.holidays) ? [...new Set(s.holidays.filter((d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)))].sort() : [],
   };
 }
 

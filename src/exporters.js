@@ -39,6 +39,7 @@ export async function monthWorkbook(month, cardName, sectionName, today, summary
     ['الراتب الأساسي', s.salary],
     ['إجمالي الدخل الإضافي', s.extraIncome],
     ['إجمالي الدخل', s.totalIncome],
+    ['مبالغ مقترضة (سلف، ليست دخلاً)', s.borrowed || 0],
     ['الرصيد المرحّل', s.carryIn],
     ['إجمالي الأموال المتاحة', s.available],
     ['إجمالي المخصصات', s.planned],
@@ -69,10 +70,11 @@ export async function monthWorkbook(month, cardName, sectionName, today, summary
   }
   rows.push(['', 'الإجمالي', '', s.planned, s.paid, s.rem.remaining, remPct(s.rem), '']);
   XLSX.utils.book_append_sheet(wb, sheet(rows, [24, 18, 14, 10, 10, 10, 16, 10]), 'المخطط والفعلي');
-  const inc = [['التاريخ', 'الاسم', 'المبلغ', 'متكرر', 'ملاحظة']];
-  for (const i of [...s.incomes].sort((a, b) => (a.date < b.date ? -1 : 1))) inc.push([i.date, i.name, i.amount, i.recurring ? 'نعم' : 'لا', i.note || '']);
-  inc.push(['', 'الإجمالي', s.extraIncome, '', '']);
-  XLSX.utils.book_append_sheet(wb, sheet(inc, [12, 20, 10, 8, 30]), 'الدخل الإضافي');
+  const inc = [['التاريخ', 'الاسم', 'المبلغ', 'متكرر', 'النوع', 'ملاحظة']];
+  for (const i of [...s.incomes].sort((a, b) => (a.date < b.date ? -1 : 1))) inc.push([i.date, i.name, i.amount, i.recurring ? 'نعم' : 'لا', i.kind === 'loan' ? 'سلفة (ليست دخلاً)' : 'دخل', i.note || '']);
+  inc.push(['', 'إجمالي الدخل الإضافي', s.extraIncome, '', '', '']);
+  if (s.borrowed) inc.push(['', 'إجمالي السلف', s.borrowed, '', '', '']);
+  XLSX.utils.book_append_sheet(wb, sheet(inc, [12, 20, 10, 8, 16, 30]), 'الدخل الإضافي');
   const names = Object.fromEntries(month.categories.map((c) => [c.id, c.name]));
   const tx = [['التاريخ', 'النوع', 'البند', 'البطاقة', 'المبلغ', 'الأثر على الرصيد', 'ملاحظة']];
   for (const t of [...month.transactions].sort((a, b) => (a.date < b.date ? -1 : 1))) {

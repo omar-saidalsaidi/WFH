@@ -18,6 +18,7 @@ import { surfaceFor, accentFor, themeVars, summaryVars } from './colors.js';
 import { HeaderCountdown, useMuscatToday } from './countdownView.jsx';
 import { useNotifications, NotificationBell, NotificationCurtain, CriticalBanners } from './notifyView.jsx';
 import { sortItems, itemState, SORT_MODES, DEFAULT_SORT } from './sorting.js';
+import { cycleRange } from './schedule.js';
 import { monthSummary, monthAlerts, closingBalance, remainingInfo, toBaisa, sumOMR, pctLabel, spendWarning, currentCycle, netOutflow, txType, txSignedB, isTransfer, TX_TYPES, FUNDS, itemFund, pct2 } from './finance.js';
 import { PlanActualTable, AnnualView, ToolsTab } from './features.jsx';
 import { MonthReport, AnnualReport, annualText } from './reports.jsx';
@@ -40,9 +41,10 @@ function reportText(data) {
   L.push(`تاريخ التقرير: ${dateLabel(todayISO())}`);
   L.push('');
   L.push(`الراتب الأساسي: ${fmt(data.salary)} ر.ع`);
-  for (const i of data.incomes) L.push(`+ ${i.name}: ${fmt(i.amount)} ر.ع (${dateLabel(i.date)})`);
+  for (const i of data.incomes) L.push(`+ ${i.name}${i.kind === 'loan' ? ' (سلفة)' : ''}: ${fmt(i.amount)} ر.ع (${dateLabel(i.date)})`);
   L.push(`إجمالي الدخل الإضافي: ${fmt(data.extraIncome)} ر.ع`);
   L.push(`إجمالي الدخل: ${fmt(data.totalIncome)} ر.ع`);
+  if (data.summary?.borrowed) L.push(`مبالغ مقترضة (سلف، ليست دخلاً): ${fmt(data.summary.borrowed)} ر.ع`);
   if (data.carryIn) L.push(`الرصيد المرحّل: ${fmt(data.carryIn)} ر.ع`);
   const sm = data.summary;
   L.push(`إجمالي الأموال المتاحة: ${fmt(sm.available)} ر.ع`);
@@ -94,9 +96,11 @@ export default function App() {
 
   // هل السجل المعروض هو الدورة المالية الجارية؟ (قد تمتد بين شهرين ميلاديين)
   const isCurrentCycle = currentCycle(store, todayISO())?.id === state.id;
+  const { payDay, payShift, holidays } = store.settings;
+  const cycle = useMemo(() => (state.period ? cycleRange(state.period, { payDay, payShift, holidays }) : null), [state.period, payDay, payShift, holidays]);
   const data = useMemo(() => {
     // كل الأرقام من وحدة الحسابات نفسها (بالبيسة) حتى تتطابق الشاشة والتقارير
-    const summary = monthSummary(state, todayISO(), { current: isCurrentCycle });
+    const summary = monthSummary(state, todayISO(), { current: isCurrentCycle, cycle });
     const sumB = (arr, f) => sumOMR(arr, f);
     const allCats = summary.items.map((i) => ({ ...i, spent: i.paid, budget: i.planned, s: status(i.paid, i.planned) }));
     const catMap = Object.fromEntries(allCats.map((c) => [c.id, c]));
@@ -130,7 +134,7 @@ export default function App() {
       extraIncome: summary.extraIncome, totalIncome: summary.totalIncome, incomes: summary.incomes, afterAllocations: summary.afterAllocations,
       summary, cats, allCats, catMap, groups, cardGroups, accounts, orphan, spent: summary.paid, allocated: summary.planned, remaining: summary.balance, history,
     };
-  }, [state, isCurrentCycle]);
+  }, [state, isCurrentCycle, cycle]);
   const [toolView, setToolView] = useState(null);
   // تاريخ مسقط واحد مشترك للعداد والتنبيهات (مؤقت واحد فقط)
   const muscatToday = useMuscatToday();
@@ -213,7 +217,7 @@ export default function App() {
             <span className="block text-[10px] font-medium text-muted">تتبع مصاريف الراتب</span>
             <span className="flex items-center gap-1 text-[15px] font-extrabold"><span className="min-w-0 break-words">{data.label}</span><ChevronDown size={15} className="shrink-0 text-accent" /></span>
           </button>
-          <HeaderCountdown payDay={store.settings.payDay} today={muscatToday} />
+          <HeaderCountdown payDay={{ payDay, payShift, holidays }} today={muscatToday} />
           <NotificationBell unread={notif.unread} critical={notif.critical} open={notifOpen} onToggle={toggleNotif} />
           <button onClick={() => { setReportMode('month'); setReport(true); }} aria-label="تصدير / طباعة التقرير" className="flex h-11 w-11 shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl border border-accent/30 bg-accent/10 text-[8.5px] font-bold leading-[1.05] text-accent">
             <FileText size={15} /><span className="text-center">تصدير<br />طباعة</span>
@@ -343,7 +347,7 @@ function HomeTab({ data, store, month, act, notify, openSheet, critByItem = {}, 
             ? <span className="inline-block rounded-2xl bg-surface px-2 py-1 shadow-sm" style={themeVars(dark)}><Money v={data.remaining} className="text-bad" /></span>
             : <Money v={data.remaining} />}
         </p>
-        <p className="num mt-1.5 text-[11px] text-hpink/70">إجمالي الدخل {fmt(data.totalIncome)}{data.carryIn ? ` + مرحّل ${fmt(data.carryIn)}` : ''} − المصروف الفعلي {fmt(data.spent)}</p>
+        <p className="num mt-1.5 text-[11px] text-hpink/70">إجمالي الدخل {fmt(data.totalIncome)}{data.summary.borrowed ? ` + سلف ${fmt(data.summary.borrowed)}` : ''}{data.carryIn ? ` + مرحّل ${fmt(data.carryIn)}` : ''} − المصروف الفعلي {fmt(data.spent)}</p>
         <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-hpink/12">
           <div className={`h-1.5 rounded-full transition-all duration-700 ${over > 0 || sw.over ? 'bg-bad' : 'bg-hpink/80'}`} style={{ width: `${pct}%` }} />
         </div>

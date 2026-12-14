@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { salaryCountdown, todayIn, msUntilMidnight, iso } from '../src/schedule.js';
 
 const d = (s) => { const [y, m, dd] = s.split('-').map(Number); return { y, m, d: dd }; };
-const cd = (s, day) => salaryCountdown(d(s), day);
+// هذه الاختبارات للأيام التقويمية دون قاعدة العطل؛ تقديم الموعد عند العطل يُختبر في cycle.test.mjs
+const cd = (s, day) => salaryCountdown(d(s), { payDay: day, payShift: 'none' });
 
 test('قبل يوم الصرف: حتى 23 من الشهر نفسه', () => {
   const c = cd('2026-11-05');

@@ -35,22 +35,72 @@ export function msUntilMidnight(now = new Date(), tz = TZ) {
   return 3600000;
 }
 
-export function salaryCountdown(today, payDay = DEFAULT_PAY_DAY) {
-  const day = Number.isInteger(payDay) && payDay >= 1 && payDay <= 31 ? payDay : DEFAULT_PAY_DAY;
-  const thisPay = payDateIn(today.y, today.m, day);
+// ---------- دورة الراتب (من يوم الصرف إلى اليوم السابق لصرف الراتب التالي) ----------
+// العطلة الأسبوعية في عُمان: الجمعة (5) والسبت (6). إذا صادف يوم الصرف عطلة أسبوعية أو رسمية:
+// payShift = 'before' (افتراضي): يُقدَّم إلى آخر يوم عمل قبله؛ 'after': يؤجَّل إلى أول يوم عمل بعده؛ 'none': بلا تعديل.
+export const WEEKEND = [5, 6];
+export const PAY_SHIFTS = { before: 'يُقدَّم إلى يوم العمل السابق', after: 'يؤجَّل إلى يوم العمل التالي', none: 'بلا تعديل' };
+const fromSerial = (s) => { const d = new Date(s * 86400000); return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate() }; };
+const parseIso = (x) => { const [y, m, d] = String(x).split('-').map(Number); return { y, m, d }; };
+export const isoSerial = (x) => serial(parseIso(x));
+// يقبل رقم يوم الصرف (للتوافق مع الإصدارات السابقة) أو كائن الإعدادات { payDay, payShift, holidays }
+export function payOpts(x) {
+  const o = x && typeof x === 'object' ? x : { payDay: x };
+  const day = Number.isInteger(o.payDay) && o.payDay >= 1 && o.payDay <= 31 ? o.payDay : DEFAULT_PAY_DAY;
+  return { payDay: day, payShift: PAY_SHIFTS[o.payShift] ? o.payShift : 'before', holidays: Array.isArray(o.holidays) ? o.holidays : [] };
+}
+export const isOffDay = (dt, holidays = []) => WEEKEND.includes(new Date(serial(dt) * 86400000).getUTCDay()) || holidays.includes(iso(dt));
+// موعد الصرف الفعلي في شهر ميلادي بعد تطبيق قاعدة العطل
+export function payDateFor(y, m, x) {
+  const o = payOpts(x);
+  const base = payDateIn(y, m, o.payDay);
+  if (o.payShift === 'none') return base;
+  const step = o.payShift === 'after' ? 1 : -1;
+  let s = serial(base);
+  for (let k = 0; k < 31 && isOffDay(fromSerial(s), o.holidays); k++) s += step;
+  return fromSerial(s);
+}
+// نطاق دورة راتب شهر (period = 'YYYY-MM'): من موعد صرفه إلى اليوم السابق لموعد الصرف التالي
+export function cycleRange(period, x) {
+  const [y, m] = period.split('-').map(Number);
+  const start = payDateFor(y, m, x);
+  const n = shift(y, m, 1);
+  const next = payDateFor(n.y, n.m, x);
+  return { start: iso(start), end: iso(fromSerial(serial(next) - 1)), next: iso(next), days: serial(next) - serial(start) };
+}
+// دورة الراتب التي يقع فيها تاريخ معين: 14 ديسمبر ⇐ «راتب نوفمبر» (23 نوفمبر – 22 ديسمبر)
+export function cyclePeriodOf(isoDate, x) {
+  const t = parseIso(isoDate);
+  const p = (yy, mm) => `${yy}-${pad(mm)}`;
+  if (serial(t) >= serial(payDateFor(t.y, t.m, x))) {
+    // موعد الشهر التالي قد يُقدَّم إلى آخر أيام هذا الشهر (مثل يوم صرف 1)
+    const n = shift(t.y, t.m, 1);
+    return serial(t) >= serial(payDateFor(n.y, n.m, x)) ? p(n.y, n.m) : p(t.y, t.m);
+  }
+  const b = shift(t.y, t.m, -1);
+  return p(b.y, b.m);
+}
+// أول وآخر تاريخ مسموح لعمليات سجل راتب: يشمل الشهر الميلادي ودورة الراتب معاً (لا يرفض بيانات سابقة)
+export function allowedRange(period, x) {
+  const r = cycleRange(period, x);
+  const [y, m] = period.split('-').map(Number);
+  const calStart = `${period}-01`, calEnd = `${period}-${pad(daysInMonth(y, m))}`;
+  return { min: r.start < calStart ? r.start : calStart, max: r.end > calEnd ? r.end : calEnd, cycle: r };
+}
+
+export function salaryCountdown(today, x = DEFAULT_PAY_DAY) {
+  const o = payOpts(x);
+  const thisPay = payDateFor(today.y, today.m, o);
   let next, prev;
-  if (today.d < thisPay.d) {
+  if (serial(today) <= serial(thisPay)) {
     next = thisPay;
-    const p = shift(today.y, today.m, -1); prev = payDateIn(p.y, p.m, day);
-  } else if (today.d === thisPay.d) {
-    next = thisPay;
-    const p = shift(today.y, today.m, -1); prev = payDateIn(p.y, p.m, day);
+    const p = shift(today.y, today.m, -1); prev = payDateFor(p.y, p.m, o);
   } else {
-    const n = shift(today.y, today.m, 1); next = payDateIn(n.y, n.m, day);
+    const n = shift(today.y, today.m, 1); next = payDateFor(n.y, n.m, o);
     prev = thisPay;
   }
   const daysLeft = serial(next) - serial(today);
   const cycle = serial(next) - serial(prev);
   const elapsed = serial(today) - serial(prev);
-  return { today, next, prev, daysLeft, isToday: daysLeft === 0, cycle, progress: cycle > 0 ? Math.min(1, elapsed / cycle) : 1, payDay: day };
+  return { today, next, prev, daysLeft, isToday: daysLeft === 0, cycle, progress: cycle > 0 ? Math.min(1, elapsed / cycle) : 1, payDay: o.payDay, shifted: next.d !== payDateIn(next.y, next.m, o.payDay).d };
 }

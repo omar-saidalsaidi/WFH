@@ -6,7 +6,7 @@
 // - قراءة التنبيه أو حذفه لا يمسان البيانات المالية ولا التحذيرات الظاهرة في اللوحة.
 // يُحفظ في مفتاح مستقل عن البيانات المالية، وبحد أقصى للسجل.
 import { monthAlerts, monthSummary, spendWarning, currentCycle, checkSummary, txType } from './finance.js';
-import { salaryCountdown } from './schedule.js';
+import { salaryCountdown, cycleRange } from './schedule.js';
 
 export const NOTIF_KEY = 'salary-tracker-omr-notifications';
 export const MAX_ITEMS = 60;
@@ -55,7 +55,7 @@ export function computeConditions(store, today) {
   const month = currentCycle(store, iso);
   const period = month ? month.period : iso.slice(0, 7);
   if (month) {
-    const s = monthSummary(month, iso, { current: true });
+    const s = monthSummary(month, iso, { current: true, cycle: month.period ? cycleRange(month.period, store.settings || {}) : null });
     const limit = store.settings?.spendLimit ?? 650;
     const sw = spendWarning(s.paid, limit);
     if (sw.over) out.push({ key: `spend:${period}`, kind: 'spend', level: 'bad', title: 'تجاوز حد الإنفاق', desc: `المصروف الفعلي ${f3(s.paid)} ر.ع تجاوز الحد ${f3(limit)} بمقدار ${f3(sw.excess)} ر.ع.` });
@@ -64,7 +64,7 @@ export function computeConditions(store, today) {
     if (s.overAllocated) out.push({ key: `alloc:${period}`, kind: 'alloc', level: 'warn', title: 'المخصصات أكبر من الأموال المتاحة', desc: `إجمالي المخصصات ${f3(s.planned)} ر.ع يتجاوز الأموال المتاحة ${f3(s.available)} ر.ع بمقدار ${f3(-s.afterAllocations)} ر.ع (التغطية ${f(Math.round(s.coverage * 10000) / 100)}٪).` });
     const safe = store.settings?.safeBalance || 0;
     if (safe > 0 && s.balance < safe) out.push({ key: `liquidity:${period}`, kind: 'liquidity', level: 'warn', title: 'الرصيد أقل من حد السيولة الآمنة', desc: `الرصيد الفعلي المتاح ${f3(s.balance)} ر.ع أقل من الحد الآمن ${f3(safe)} ر.ع.` });
-    const cd = salaryCountdown(today, store.settings?.payDay ?? 23);
+    const cd = salaryCountdown(today, store.settings || {});
     if (cd.daysLeft <= SAVING_CHECK_DAYS) {
       for (const i of s.items) {
         if (i.fund === 'expense' || i.archived || !(i.planned > 0) || i.paid >= i.planned) continue;
@@ -87,7 +87,7 @@ export function computeConditions(store, today) {
     }
   }
   // موعد الراتب المجدول (ليس تأكيداً للإيداع)
-  const c = salaryCountdown(today, store.settings?.payDay ?? 23);
+  const c = salaryCountdown(today, store.settings || {});
   if (c.daysLeft <= SALARY_SOON_DAYS) {
     const next = `${c.next.y}-${pad(c.next.m)}-${pad(c.next.d)}`;
     out.push({ key: `salary:${next}`, kind: 'salary', level: 'info', title: c.isToday ? 'اليوم موعد الراتب المجدول' : 'موعد الراتب قريب',

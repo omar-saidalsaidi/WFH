@@ -9,6 +9,7 @@ import { fmt, fmtShort, dateLabel, todayISO, uid, listSnapshots, saveSnapshot } 
 import {
   DEFAULT_SPEND_LIMIT, r3, monthSummary, debtStatus, goalStatus, annualSeries, compareScenario, periodOf, addMonths,
 } from './finance.js';
+import { cyclePeriodOf, cycleRange, PAY_SHIFTS } from './schedule.js';
 import { makeBackup, validateBackup } from './backup.js';
 import { monthWorkbook, annualWorkbook, shareOrDownload } from './exporters.js';
 import { Card, Money, Sheet, Field, PrimaryButton, Progress, pctText, useMeta, TONE } from './ui.jsx';
@@ -711,6 +712,49 @@ function Backup({ store, act, notify }) {
 
 export { periodOf, addMonths };
 
+// قاعدة العطل لموعد الصرف + العطل الرسمية؛ تعرض المواعيد الثلاثة القادمة للتحقق
+function PayCycleSettings({ st, act, notify }) {
+  const [hol, setHol] = useState('');
+  const [herr, setHerr] = useState('');
+  const today = todayISO();
+  const upcoming = [];
+  let p = cyclePeriodOf(today, st);
+  for (let k = 0; k < 3; k++) { p = addMonths(p, 1); upcoming.push(cycleRange(p, st).start); }
+  const addHol = () => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(hol)) return setHerr('اختر تاريخ العطلة.');
+    if (st.holidays.includes(hol)) return setHerr('هذا التاريخ مضاف مسبقاً.');
+    act.setSettings({ holidays: [...st.holidays, hol].sort() }); setHol(''); setHerr(''); notify(`أُضيفت عطلة ${dateLabel(hol)}`);
+  };
+  return (
+    <div className="flex flex-col gap-3 border-t border-line pt-3">
+      <Field label="إذا صادف موعد الصرف عطلة (الجمعة أو السبت أو عطلة رسمية)" htmlFor="set-pay-shift">
+        <select id="set-pay-shift" value={st.payShift} onChange={(e) => { act.setSettings({ payShift: e.target.value }); notify(`موعد الصرف: ${PAY_SHIFTS[e.target.value]}`); }} className="input">
+          {Object.entries(PAY_SHIFTS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        </select>
+      </Field>
+      <div className="flex flex-col gap-2">
+        <p className="text-sm font-bold text-muted">العطل الرسمية</p>
+        {st.holidays.length > 0 ? (
+          <ul className="flex flex-wrap gap-1.5">
+            {st.holidays.map((d) => (
+              <li key={d} className="flex items-center gap-1 rounded-lg bg-surface2 py-1 pe-1 ps-2.5 text-xs font-bold">
+                <span className="num">{dateLabel(d)}</span>
+                <button type="button" aria-label={`حذف عطلة ${dateLabel(d)}`} onClick={() => { act.setSettings({ holidays: st.holidays.filter((x) => x !== d) }); notify('حُذفت العطلة'); }} className="grid h-6 w-6 place-items-center rounded-md text-bad"><Trash2 size={12} /></button>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="text-xs text-muted">لا توجد عطل رسمية مضافة. الجمعة والسبت عطلة أسبوعية دائماً.</p>}
+        <div className="flex gap-2">
+          <input id="set-holiday" type="date" value={hol} onChange={(e) => { setHol(e.target.value); setHerr(''); }} className="input num min-w-0 flex-1" aria-label="تاريخ عطلة رسمية" />
+          <button type="button" onClick={addHol} className="h-12 shrink-0 rounded-2xl border border-accent/40 px-4 text-sm font-bold text-accent">إضافة عطلة</button>
+        </div>
+        {herr && <p className="text-sm font-bold text-bad" role="alert">{herr}</p>}
+      </div>
+      <p className="text-xs text-muted" id="pay-upcoming">مواعيد الصرف القادمة: {upcoming.map((d) => <b key={d} className="num ms-1 text-ink">{dateLabel(d)}</b>)}</p>
+    </div>
+  );
+}
+
 // إعدادات عامة تسري على كل الأشهر
 function SalarySettings({ store, act, notify }) {
   const st = store.settings;
@@ -742,13 +786,14 @@ function SalarySettings({ store, act, notify }) {
   return (
     <>
       <Card className="flex flex-col gap-3 p-4">
-        <Field label="يوم صرف الراتب" htmlFor="set-pay-day" hint="إن لم يوجد اليوم في شهر ما، يُستخدم آخر يوم فيه. الافتراضي 23. للعد التنازلي فقط، ولا يضيف أي عملية.">
+        <Field label="يوم صرف الراتب" htmlFor="set-pay-day" hint="تبدأ دورة كل راتب من موعد صرفه وتنتهي في اليوم السابق للراتب التالي (مثل 23 نوفمبر – 22 ديسمبر). إن لم يوجد اليوم في شهر ما، يُستخدم آخر يوم فيه. الافتراضي 23. لا يضيف أي عملية.">
           <div className="flex gap-2">
             <input id="set-pay-day" type="number" inputMode="numeric" min="1" max="31" value={day} onChange={(e) => { setDay(e.target.value); setErr(''); }} className="input num text-lg font-bold" />
             <button type="button" onClick={save} className="h-12 shrink-0 rounded-2xl bg-accent px-5 font-bold text-white">حفظ</button>
           </div>
         </Field>
         {err && <p className="text-sm font-bold text-bad" role="alert">{err}</p>}
+        <PayCycleSettings st={st} act={act} notify={notify} />
       </Card>
       <Card className="flex flex-col gap-3 p-4">
         <Field label="حد التنبيه للمصروف الفعلي" htmlFor="set-spend-limit" hint="تنبيه بصري فقط عند تجاوز إجمالي المصروف الفعلي لهذا المبلغ في الشهر المعروض. مستقل عن الراتب والدخل الإضافي، ولا يمنع تسجيل أي مصروف. الافتراضي 650 ر.ع.">

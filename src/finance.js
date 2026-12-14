@@ -1,3 +1,4 @@
+import { cyclePeriodOf, cycleRange, isoSerial } from './schedule.js';
 // الحسابات المالية الصافية (بلا واجهة) — مغطاة باختبارات في tests/finance.test.mjs
 // المصطلحات:
 //   المخطط (planned)  = المخصص للبند في الشهر
@@ -65,10 +66,18 @@ export const netOutflow = (month) => month.transactions.reduce((a, t) => a + txS
 
 // الدورة المالية الجارية: أحدث سجل راتب بدأ في الشهر الميلادي الحالي أو قبله.
 // فدورة «راتب نوفمبر» تبقى الجارية في ديسمبر حتى يُنشأ سجل الراتب التالي (الدورة قد تمتد بين شهرين ميلاديين).
+// تُحدَّد الدورة من تاريخ صرف الراتب (يوم الصرف بعد قاعدة العطل)، فيوم 14 ديسمبر يقع في «راتب نوفمبر».
+// إن لم يوجد سجل لتلك الدورة أو قبلها يُستخدم الشهر الميلادي كالسابق.
 export function currentCycle(store, todayIso) {
-  const p = periodOf(todayIso);
-  return store.months.filter((m) => m.period && m.period <= p).reduce((a, m) => (!a || m.period > a.period ? m : a), null);
+  const pick = (p) => store.months.filter((m) => m.period && m.period <= p).reduce((a, m) => (!a || m.period > a.period ? m : a), null);
+  return pick(cyclePeriodOf(todayIso, store.settings || {})) || pick(periodOf(todayIso));
 }
+// خيارات monthSummary لسجل معين: هل هو الدورة الجارية، ونطاق دورته (لحساب وتيرة الصرف بأيام الدورة لا بأيام الشهر الميلادي)
+export function cycleOpts(store, month, todayIso) {
+  return { current: currentCycle(store, todayIso)?.id === month.id, cycle: month.period ? cycleRange(month.period, store.settings || {}) : null };
+}
+// الدخل المقترض (سلفة/قرض) ليس دخلاً: يزيد الأموال المتاحة ويُتابَع سداده في «الديون»
+export const isLoan = (i) => i?.kind === 'loan';
 
 // حالة البند: idle | good | warn (≥80٪) | done (=100٪) | bad (تجاوز)
 export function itemStatus(paid, planned) {
@@ -94,6 +103,10 @@ export function monthSummary(month, today, opts = {}) {
   // وتيرة الصرف اليومية تُقاس فقط حين يطابق الشهر الميلادي سجل الدورة (لا تُخمَّن أيام دورة تمتد لشهر آخر)
   const dayNow = isCurrent && sameMonth ? Number(today.slice(8, 10)) : null;
   const isPast = !isCurrent && !!today && month.period && month.period < periodOf(today);
+  // وتيرة الصرف بأيام دورة الراتب (23 ← 22) إن عُرف نطاقها، وإلا بأيام الشهر الميلادي كالسابق
+  const cyc = opts.cycle && isCurrent && today >= opts.cycle.start && today <= opts.cycle.end ? opts.cycle : null;
+  const paceDay = cyc ? isoSerial(today) - isoSerial(cyc.start) + 1 : dayNow;
+  const paceLen = cyc ? cyc.days : dim;
 
   // البنود والفئات المؤرشفة: تبقى مدفوعاتها محسوبة، ولا يُحجز لها ما تبقى من مخصصها
   const archivedSec = new Set((month.sections || []).filter((x) => x.archived).map((x) => x.id));
@@ -106,8 +119,8 @@ export function monthSummary(month, today, opts = {}) {
     // التوقع: الالتزامات غير المدفوعة تُحسب بكامل المتبقي منها؛
     // والمصاريف اليومية في الشهر الجاري تُسقَط بحسب وتيرة الصرف إن كانت أعلى من المخطط
     let projected = Math.max(planned, paid);
-    if (dayNow != null && c.group === 'daily' && dayNow >= 5 && paid > 0) {
-      projected = Math.max(projected, (paid / dayNow) * dim);
+    if (paceDay != null && c.group === 'daily' && paceDay >= 5 && paid > 0) {
+      projected = Math.max(projected, (paid / paceDay) * paceLen);
     }
     if (isPast) projected = paid; // الشهر المنتهي: لا مصروفات قادمة
     const toSpend = r3(Math.max(0, projected - paid));
@@ -137,9 +150,10 @@ export function monthSummary(month, today, opts = {}) {
   const paid = paidB / 1000;
   // الدخل: الراتب الأساسي مستقل، والدخل الإضافي يُجمع من قائمة الشهر نفسه فقط
   const incomes = Array.isArray(month.incomes) ? month.incomes : [];
-  const extraB = incomes.reduce((a, i) => a + B(i.amount), 0);
-  const incomeB = B(month.salary) + extraB; // (1) إجمالي الدخل = الراتب الأساسي + الدخل الإضافي
-  const availableB = incomeB + B(carryIn); // (2) الأموال المتاحة = إجمالي الدخل + الرصيد المرحّل
+  const extraB = incomes.reduce((a, i) => a + (isLoan(i) ? 0 : B(i.amount)), 0);
+  const borrowedB = incomes.reduce((a, i) => a + (isLoan(i) ? B(i.amount) : 0), 0); // سلف وقروض مستلمة (التزام، لا دخل)
+  const incomeB = B(month.salary) + extraB; // (1) إجمالي الدخل = الراتب الأساسي + الدخل الإضافي (بلا سلف)
+  const availableB = incomeB + borrowedB + B(carryIn); // (2) الأموال المتاحة = إجمالي الدخل + المبالغ المقترضة + الرصيد المرحّل
   const extraIncome = extraB / 1000;
   const totalIncome = incomeB / 1000;
   const available = availableB / 1000;
@@ -157,7 +171,7 @@ export function monthSummary(month, today, opts = {}) {
   const fundPlannedB = items.reduce((a, i) => a + (i.fund !== 'expense' && !i.archived ? B(i.planned) : 0), 0);
 
   return {
-    items, salary: month.salary, extraIncome, totalIncome, incomes, carryIn, available, planned, paid, orphanPaid,
+    items, salary: month.salary, extraIncome, totalIncome, incomes, carryIn, available, borrowed: borrowedB / 1000, planned, paid, orphanPaid,
     balance, afterAllocations, allocRemaining, linkedPaid: linkedB / 1000,
     rem: remainingInfo(planned, paid), plannedBalance: afterAllocations, unpaid, paceOver, toSpend, forecast,
     saving, emergency, held, consumption, saved: saving,
@@ -167,7 +181,7 @@ export function monthSummary(month, today, opts = {}) {
     overAllocated: plannedB > availableB,
     withdrawals: typeB('withdrawal') / 1000, refunds: typeB('refund') / 1000, transfers: typeB('transfer') / 1000,
     exec: planned > 0 ? paid / planned : null,
-    isCurrent, isPast, dim, dayNow,
+    isCurrent, isPast, dim, dayNow, paceDay, paceLen, cycle: opts.cycle || null,
   };
 }
 
@@ -177,7 +191,7 @@ export function checkSummary(s) {
   const B = toBaisa;
   const rules = [
     ['إجمالي الدخل = الراتب + الدخل الإضافي', B(s.totalIncome) === B(s.salary) + B(s.extraIncome)],
-    ['المتاح = إجمالي الدخل + المرحّل', B(s.available) === B(s.totalIncome) + B(s.carryIn)],
+    ['المتاح = إجمالي الدخل + المقترض + المرحّل', B(s.available) === B(s.totalIncome) + B(s.borrowed || 0) + B(s.carryIn)],
     ['المتبقي بعد المخصصات = المتاح − المخصصات', B(s.afterAllocations) === B(s.available) - B(s.planned)],
     ['الرصيد الفعلي = المتاح − صافي الخارج', B(s.balance) === B(s.available) - B(s.paid)],
     ['المتبقي من المخصصات = المخصصات − المدفوعات المرتبطة', B(s.allocRemaining) === B(s.planned) - B(s.linkedPaid)],
@@ -188,7 +202,7 @@ export function checkSummary(s) {
   return rules.filter(([, ok]) => !ok).map(([name]) => name);
 }
 
-// رصيد نهاية الشهر الذي يُرحَّل (فعلي فقط: الراتب + الدخل الإضافي + المرحّل − المدفوع)
+// رصيد نهاية الشهر الذي يُرحَّل (فعلي فقط: الراتب + الدخل الإضافي والسلف المستلمة + المرحّل − المدفوع)
 export const closingBalance = (month) => (toBaisa(month.salary) + toBaisa(sum(month.incomes || [], (i) => i.amount)) + toBaisa(month.carryIn || 0) - toBaisa(netOutflow(month))) / 1000;
 
 // ---------- النسبة المتبقية ----------

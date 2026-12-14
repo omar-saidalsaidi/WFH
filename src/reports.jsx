@@ -77,6 +77,7 @@ export function MonthReport({ data, store, includeAnalysis }) {
         ['الراتب الأساسي', s.salary],
         ['إجمالي الدخل الإضافي', s.extraIncome],
         ['إجمالي الدخل', s.totalIncome],
+        ...(s.borrowed ? [['مبالغ مقترضة (سلف، ليست دخلاً)', s.borrowed]] : []),
         ['الرصيد المرحّل', s.carryIn ? signed(s.carryIn) : '0'],
         ['إجمالي الأموال المتاحة', s.available],
         ['إجمالي المخصصات', s.planned],
@@ -95,15 +96,16 @@ export function MonthReport({ data, store, includeAnalysis }) {
         ['نسبة الادخار الشاملة من الدخل', s.savingRate == null ? '—' : pct2(s.savingRate), 'good'],
         ['المصروفات الفعلية باستثناء الادخار والطوارئ', s.consumption],
       ]} />
+      {s.cycle && <p className="mt-2 text-[11px] text-muted">دورة الراتب: <span className="num">{dateLabel(s.cycle.start)}</span> – <span className="num">{dateLabel(s.cycle.end)}</span></p>}
       {s.paid > s.available && <p className="mt-2 rounded-xl bg-bad/10 px-3 py-2 text-sm font-bold text-bad">عجز: تجاوز المصروف الفعلي إجمالي الدخل بـ <span className="num">{fmtShort(s.paid - s.available)}</span> ر.ع</p>}
 
-      <h2 className="mt-5 mb-2 text-sm font-extrabold">الدخل الإضافي (<span className="num">{s.incomes.length}</span>)</h2>
+      <h2 className="mt-5 mb-2 text-sm font-extrabold">الدخل الإضافي والسلف (<span className="num">{s.incomes.length}</span>)</h2>
       <div className="overflow-x-auto">
         <table className="rtable">
           <thead><tr><th>التاريخ</th><th>الاسم</th><th>ملاحظة</th><th>المبلغ</th></tr></thead>
           <tbody>
             {[...s.incomes].sort((x, y) => (x.date < y.date ? -1 : 1)).map((i) => (
-              <tr key={i.id}><td className="num whitespace-nowrap">{dateLabel(i.date)}</td><td>{i.name}{i.recurring ? ' ↻' : ''}</td><td className="text-muted">{i.note}</td><td className="num font-bold">{fmt(i.amount)}</td></tr>
+              <tr key={i.id}><td className="num whitespace-nowrap">{dateLabel(i.date)}</td><td>{i.name}{i.recurring ? ' ↻' : ''}{i.kind === 'loan' ? ' (سلفة)' : ''}</td><td className="text-muted">{i.note}</td><td className="num font-bold">{fmt(i.amount)}</td></tr>
             ))}
             {s.incomes.length === 0 && <tr><td colSpan={4} className="text-center text-muted">لا يوجد دخل إضافي لهذا الشهر</td></tr>}
           </tbody>

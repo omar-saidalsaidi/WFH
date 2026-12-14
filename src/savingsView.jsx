@@ -4,7 +4,7 @@ import React, { useMemo, useState } from 'react';
 import { Check, Pencil, Palette, PiggyBank } from 'lucide-react';
 import { Card, RemainChip, RemainBar, useIsDark } from './ui.jsx';
 import { fmtShort, todayISO } from './data.js';
-import { monthSummary, remainingInfo, sumOMR, toBaisa, currentCycle, FUNDS, pct2 } from './finance.js';
+import { monthSummary, remainingInfo, sumOMR, toBaisa, cycleOpts, FUNDS, pct2 } from './finance.js';
 import { surfaceFor } from './colors.js';
 import { ColorPicker } from './colorView.jsx';
 import { ForecastCard } from './features.jsx';
@@ -13,7 +13,7 @@ const monthName = (l) => (l || '').replace(/^راتب شهر /, '');
 
 export function SavingsManager({ month, store, act, notify }) {
   const dark = useIsDark();
-  const s = useMemo(() => monthSummary(month, todayISO(), { current: currentCycle(store, todayISO())?.id === month.id }), [month, store]);
+  const s = useMemo(() => monthSummary(month, todayISO(), cycleOpts(store, month, todayISO())), [month, store]);
   // بطاقة الادخار للبنود من نوع «ادخار»؛ وصندوق الطوارئ يظهر مستقلاً، والقائمة تضم الاثنين
   const items = s.items.filter((i) => i.fund !== 'expense' && !i.archived);
   const savingItems = items.filter((i) => i.fund === 'saving');

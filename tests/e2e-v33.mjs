@@ -29,7 +29,8 @@ const storeWith = (txs, extra = {}) => ({ schemaVersion: 6, debts: [], goals: []
 
 const b = await chromium.launch();
 const errs = [];
-async function open({ data, time = '2026-11-10T10:00:00+04:00', scheme = 'light', offline = true, width, keep = false } = {}) {
+// 25 نوفمبر: داخل دورة راتب نوفمبر (23 نوفمبر – 22 ديسمبر)، فسجل نوفمبر هو الدورة الجارية
+async function open({ data, time = '2026-11-25T10:00:00+04:00', scheme = 'light', offline = true, width, keep = false } = {}) {
   const ctx = await b.newContext({ ...devices['iPhone 13'], ...(width ? { viewport: { width, height: 800 } } : {}), deviceScaleFactor: 1, colorScheme: scheme, timezoneId: 'Asia/Muscat', offline, acceptDownloads: true });
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errs.push(e.message));
@@ -109,7 +110,7 @@ check('فتح الستارة يعيد الجرس للأبيض فوراً', !bl.u
 let t = await titles(p);
 check('الستارة تعرض العنوان والتنبيهات', await curtain(p).getByRole('heading', { name: 'التنبيهات' }).isVisible() && t.includes('تجاوز حد الإنفاق') && t.includes('«أكل» قارب على النفاد'), t.join(' | '));
 const item0 = (await curtain(p).locator('li', { hasText: 'تجاوز حد الإنفاق' }).innerText()).replace(/\s+/g, ' ');
-check('كل تنبيه: عنوان ووصف وتاريخ ووقت ونوع', /عاجل/.test(item0) && /10 نوفمبر/.test(item0) && /\d{1,2}:\d{2}/.test(item0), item0);
+check('كل تنبيه: عنوان ووصف وتاريخ ووقت ونوع', /عاجل/.test(item0) && /25 نوفمبر/.test(item0) && /\d{1,2}:\d{2}/.test(item0), item0);
 const geo = await curtain(p).evaluate((el) => { const r = el.querySelector('.overflow-hidden').getBoundingClientRect(); return { bottom: r.bottom, h: window.innerHeight, w: document.documentElement.scrollWidth }; });
 check('الستارة داخل الشاشة وبلا تمرير أفقي', geo.bottom <= geo.h && geo.w <= 390, JSON.stringify(geo));
 const dashY = await p.locator('.balance-card').evaluate((el) => el.getBoundingClientRect().top);

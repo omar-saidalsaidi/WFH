@@ -15,11 +15,11 @@ const pad = (n) => String(n).padStart(2, '0');
 export function useNotifications(store, today) {
   const [state, setState] = useState(loadNotifState);
   const current = currentCycle(store, `${today.y}-${pad(today.m)}-${pad(today.d)}`);
-  const { spendLimit, payDay, critical, safeBalance } = store.settings;
+  const { spendLimit, payDay, payShift, holidays, critical, safeBalance } = store.settings;
   const conditions = useMemo(
-    () => computeConditions({ months: current ? [current] : [], debts: store.debts, goals: [], settings: { spendLimit, payDay, safeBalance } }, today),
+    () => computeConditions({ months: current ? [current] : [], debts: store.debts, goals: [], settings: { spendLimit, payDay, payShift, holidays, safeBalance } }, today),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [current, store.debts, spendLimit, payDay, safeBalance, today.y, today.m, today.d],
+    [current, store.debts, spendLimit, payDay, payShift, holidays, safeBalance, today.y, today.m, today.d],
   );
   // الحرجة: عمليات الأكل والبنزين من كل الأشهر (الأسبوع قد يمتد على شهرين)
   const crit = useMemo(
