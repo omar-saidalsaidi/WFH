@@ -21,6 +21,7 @@ const SR = () => (typeof window !== 'undefined' ? window.SpeechRecognition || wi
 export const voiceSupported = () => !!SR();
 const TAP_MS = 400; // أقصر من هذا = لمسة (وضع التبديل)، وأطول = ضغط مطوّل
 const END_WAIT_MS = 1500; // أقصى انتظار للنتيجة بعد رفع الإصبع
+const HIDE_MS = 1500; // صفحة مخفية أطول من هذا = مغادرة فعلية
 const AUTO_MS = 1500; // توقف الكتابة/الإملاء قبل التحليل التلقائي
 
 const FAIL = {
@@ -51,13 +52,14 @@ export function usePushToTalk({ onText, onFail }) {
     if (t) cb.current.onText(x.finals.length === 1 && !x.interim && x.alts.length > 1 ? x.alts : [t]);
     else cb.current.onFail(why || 'no-speech');
   };
-  const begin = (lang = 'ar-OM') => {
+  // continuous: للضغط المطوّل بالفأرة (يستمر حتى رفع الإصبع). على اللمس عبارة واحدة تنتهي بالسكوت — أكثر ثباتاً في Safari على الآيفون
+  const begin = (lang = 'ar-OM', continuous = true) => {
     const C = SR();
     if (!C) return cb.current.onFail('unsupported');
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return cb.current.onFail('offline');
     const r = new C();
     const x = { r, finals: [], alts: [], interim: '', done: false, timer: 0, ended: false, lang };
-    r.lang = lang; r.interimResults = true; r.continuous = true; r.maxAlternatives = 3;
+    r.lang = lang; r.interimResults = true; r.continuous = continuous; r.maxAlternatives = 3;
     r.onresult = (e) => {
       if (x.done) return;
       const finals = [], alts = []; let interim = '';
@@ -73,7 +75,7 @@ export function usePushToTalk({ onText, onFail }) {
     };
     r.onerror = (e) => {
       if (x.done || e.error === 'aborted') return;
-      if (e.error === 'language-not-supported' && lang !== 'ar-SA') { x.done = true; s.current = null; begin('ar-SA'); return; }
+      if (e.error === 'language-not-supported' && lang !== 'ar-SA') { x.done = true; s.current = null; begin('ar-SA', continuous); return; }
       if (e.error === 'no-speech') return; // يُحسم عند رفع الإصبع بما التُقط
       finish(x, e.error || 'error');
     };
@@ -93,9 +95,11 @@ export function usePushToTalk({ onText, onFail }) {
   };
   const cancel = () => { const x = s.current; if (x) { x.done = true; clearTimeout(x.timer); try { x.r.abort(); } catch (e) { /* */ } } s.current = null; setState('idle'); setLive(''); };
   useEffect(() => {
-    const hide = () => { if (document.visibilityState === 'hidden') cancel(); }; // لا ميكروفون في الخلفية
+    // لا ميكروفون في الخلفية. نافذة إذن الميكروفون في iOS قد تُخفي الصفحة لحظياً، فلا نُغلق إلا إن بقيت مخفية
+    let t = 0;
+    const hide = () => { clearTimeout(t); if (document.visibilityState === 'hidden') t = setTimeout(() => { if (document.visibilityState === 'hidden') cancel(); }, HIDE_MS); };
     document.addEventListener('visibilitychange', hide);
-    return () => { document.removeEventListener('visibilitychange', hide); cancel(); };
+    return () => { clearTimeout(t); document.removeEventListener('visibilitychange', hide); cancel(); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return { begin, stop, cancel, state, live, session: s };
 }
@@ -106,7 +110,10 @@ export function usePushToTalk({ onText, onFail }) {
 // بالفأرة يبقى الضغط المطوّل.
 const coarse = () => { try { return window.matchMedia('(pointer: coarse)').matches; } catch (e) { return false; } };
 export function HoldMic({ onText, onFail, className = '', idleLabel = 'تسجيل صوتي', idleHint, big = false }) {
-  const ptt = usePushToTalk({ onText, onFail });
+  // لم يُسمع شيء: تلميح خفيف على الزر بدل نافذة خطأ؛ الأخطاء الأخرى (الإذن، الاتصال) تفتح البديل النصي
+  const [miss, setMiss] = useState(false);
+  useEffect(() => { if (!miss) return undefined; const t = setTimeout(() => setMiss(false), 4000); return () => clearTimeout(t); }, [miss]);
+  const ptt = usePushToTalk({ onText: (a) => { setMiss(false); onText(a); }, onFail: (why) => (why === 'no-speech' ? setMiss(true) : onFail(why)) });
   const touch = useMemo(coarse, []);
   if (idleHint == null) idleHint = touch ? 'المس وتكلّم' : 'اضغط مطولاً وتكلّم';
   const down = useRef(0);
@@ -117,7 +124,8 @@ export function HoldMic({ onText, onFail, className = '', idleLabel = 'تسجي�
     if (ptt.state === 'rec') { toggled.current = false; ptt.stop(); return; }
     if (ptt.state !== 'idle') return;
     toggled.current = true; setTg('touch');
-    const x = ptt.begin();
+    setMiss(false);
+    const x = ptt.begin('ar-OM', false);
     if (x) x.toggle = 'auto'; // ينتهي عند سكوت المتحدث
   };
   const onDown = (e) => {
@@ -127,6 +135,7 @@ export function HoldMic({ onText, onFail, className = '', idleLabel = 'تسجي�
     if (ptt.state === 'rec' && toggled.current) { toggled.current = false; ptt.stop(); down.current = 0; return; } // لمسة ثانية تنهي وضع التبديل
     if (ptt.state !== 'idle') return;
     down.current = Date.now(); toggled.current = false; setTg('');
+    setMiss(false);
     ptt.begin();
   };
   const onUp = (e) => {
@@ -138,8 +147,8 @@ export function HoldMic({ onText, onFail, className = '', idleLabel = 'تسجي�
   };
   const rec = ptt.state === 'rec', wait = ptt.state === 'wait';
   // نص قصير يتسع لنصف عرض الشاشة: عنوان + تلميح صغير
-  const label = rec ? 'أستمع…' : wait ? 'جارٍ التحليل…' : idleLabel;
-  const hint = rec ? (toggled.current ? (tg === 'touch' ? 'يتوقف عند سكوتك' : 'المس للإنهاء') : 'ارفع إصبعك للإنهاء') : wait ? '' : idleHint;
+  const label = rec ? 'أستمع…' : wait ? 'جارٍ التحليل…' : miss ? 'لم أسمع شيئاً' : idleLabel;
+  const hint = rec ? (toggled.current ? (tg === 'touch' ? 'يتوقف عند سكوتك' : 'المس للإنهاء') : 'ارفع إصبعك للإنهاء') : wait ? '' : miss ? (touch ? 'المس مرة أخرى وتكلّم' : 'اضغط مطولاً وتكلّم') : idleHint;
   return (
     <div className="relative">
       {(rec || wait) && (

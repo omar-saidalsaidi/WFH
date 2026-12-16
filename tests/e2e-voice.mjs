@@ -18,7 +18,7 @@ const MOCK = () => {
   window.__mic = { starts: 0, stops: 0, aborts: 0, active: false };
   class FakeRec {
     start() {
-      window.__mic.starts++; window.__mic.active = true;
+      window.__mic.starts++; window.__mic.active = true; window.__mic.cont = this.continuous;
       const s = (this._s = window.__say || {});
       setTimeout(() => {
         if (!window.__mic.active) return;
@@ -77,6 +77,7 @@ const idleBg = await mic(p).evaluate((e) => getComputedStyle(e).backgroundColor)
 await p.evaluate(() => { window.__say = { interim: ['سبعة', 'سبعة ريال'], final: ['سبعة ريال بنزين'], finalOnStop: true }; });
 await press(p, mic(p)); await p.clock.runFor(700); await p.waitForTimeout(400); // انتقال اللون بالوقت الحقيقي
 const recBg = await mic(p).evaluate((e) => getComputedStyle(e).backgroundColor);
+check('الضغط المطوّل بالفأرة: استماع متواصل حتى رفع الإصبع', (await p.evaluate(() => window.__mic.cont)) === true);
 check('أثناء الضغط: الزر أحمر وينبض ونصه «ارفع إصبعك للإنهاء»', (await mic(p).getAttribute('data-state')) === 'rec' && recBg !== idleBg && /220, 38, 38/.test(recBg) && (await mic(p).getAttribute('class')).includes('voice-rec') && (await mic(p).innerText()).includes('ارفع إصبعك للإنهاء'), recBg);
 check('النص يظهر حياً أثناء الكلام', flat(await p.locator('#voice-live').innerText()).includes('سبعة ريال'));
 check('لا نافذة ولا حفظ أثناء الضغط', (await p.locator('#voice-sheet').count()) === 0 && (await nov(p)).transactions.length === N0);
@@ -114,7 +115,11 @@ await p.clock.runFor(3000);
 check('النتيجة المتأخرة لا تُحلَّل مرة ثانية ولا تفتح نافذة أخرى', (await p.locator('#voice-sheet').count()) === 1 && (await p.locator('#voice-review').count()) === 1);
 await p.locator('#v-cancel').click();
 await hold(p, {});
-check('لا كلام إطلاقاً: «لم يُلتقط أي كلام» مع الميكروفون والحقل النصي', flat(await p.locator('#voice-type').innerText()).includes('لم يُلتقط أي كلام') && await mic(p, '#voice-sheet').isVisible() && await p.locator('#voice-text').isVisible());
+check('لا كلام إطلاقاً: تلميح خفيف على الزر «لم أسمع شيئاً» دون نافذة خطأ', (await p.locator('#voice-sheet').count()) === 0 && (await mic(p).innerText()).includes('لم أسمع شيئاً'));
+await p.clock.runFor(4500);
+check('التلميح يزول وحده', !(await mic(p).innerText()).includes('لم أسمع'));
+await hold(p, { error: 'network' });
+check('خطأ اتصال: نافذة بالسبب والرمز، مع الميكروفون والحقل النصي', flat(await p.locator('#voice-type').innerText()).includes('يحتاج إلى الإنترنت') && (await p.locator('#voice-code').innerText()).includes('network') && await mic(p, '#voice-sheet').isVisible() && await p.locator('#voice-text').isVisible());
 await hold(p, { interim: ['ريالين بنزين'] }, { scope: '#voice-sheet' });
 check('الضغط المطوّل داخل النافذة يعيد المحاولة مباشرة', (await p.inputValue('#v-amount')) === '2.000' && (await p.inputValue('#v-cat')) === 'fuel');
 await hold(p, { interim: ['خمسة ريال اكل'] }, { scope: '#v-again' });
@@ -137,7 +142,7 @@ const bb = await mic(p).boundingBox();
 await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: bb.x + bb.width / 2, y: bb.y + bb.height / 2 }] }); await p.clock.runFor(300);
 check('لمس: لا تشغيل للميكروفون عند بدء اللمس (كما يشترط iOS)', (await p.evaluate(() => window.__mic.starts)) === s0);
 await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await p.clock.runFor(100);
-check('لمس: يبدأ الاستماع عند رفع الإصبع، والزر أحمر «يتوقف عند سكوتك»', (await p.evaluate(() => window.__mic.starts)) === s0 + 1 && (await mic(p).getAttribute('data-state')) === 'rec' && (await mic(p).innerText()).includes('يتوقف عند سكوتك'));
+check('لمس: يبدأ الاستماع عند رفع الإصبع، بعبارة واحدة (غير متواصل)، والزر أحمر «يتوقف عند سكوتك»', (await p.evaluate(() => window.__mic.cont)) === false && (await p.evaluate(() => window.__mic.starts)) === s0 + 1 && (await mic(p).getAttribute('data-state')) === 'rec' && (await mic(p).innerText()).includes('يتوقف عند سكوتك'));
 await p.clock.runFor(2500);
 check('لمس: عند سكوت المتحدث تُحلَّل العبارة تلقائياً (3.000 بنزين)', (await p.inputValue('#v-amount')) === '3.000' && (await p.inputValue('#v-cat')) === 'fuel');
 check('لمس: لا نقرة مكررة ولا جلسة ثانية', (await p.evaluate(() => window.__mic.starts)) === s0 + 1 && (await p.locator('#voice-sheet').count()) === 1);
@@ -147,9 +152,18 @@ await tap(); await p.clock.runFor(600);
 await tap(); await p.clock.runFor(2000);
 check('لمس: لمسة ثانية تنهي الاستماع وتحلّل', (await p.inputValue('#v-amount')) === '4.000' && (await p.inputValue('#v-cat')) === 'food');
 await p.locator('#v-cancel').click(); await p.clock.runFor(200);
+const vis = (v) => p.evaluate((x) => { Object.defineProperty(document, 'visibilityState', { value: x, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }, v);
+// نافذة إذن الميكروفون في iOS قد تُخفي الصفحة لحظة: لا يُغلق الاستماع
+await p.evaluate(() => { window.__say = { interim: ['سبعة ريال بنزين'] }; });
+const a0 = await p.evaluate(() => window.__mic.aborts);
+await press(p, mic(p)); await p.clock.runFor(300);
+await vis('hidden'); await p.clock.runFor(400); await vis('visible'); await p.clock.runFor(600);
+await p.mouse.up(); await p.clock.runFor(2000);
+check('إخفاء لحظي (نافذة الإذن): يستمر الاستماع ويُحلَّل الكلام', (await p.evaluate(() => window.__mic.aborts)) === a0 + 1 && (await p.inputValue('#v-amount')) === '7.000');
+await p.locator('#v-cancel').click(); await p.clock.runFor(200);
 await p.evaluate(() => { window.__say = { interim: ['سبعة ريال'] }; });
 await press(p, mic(p)); await p.clock.runFor(500);
-await p.evaluate(() => { Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
+await vis('hidden'); await p.clock.runFor(2000);
 await p.mouse.up(); await p.clock.runFor(2000);
 check('مغادرة الصفحة أثناء الاستماع: يُغلق الميكروفون ولا يُفتح شيء', (await p.evaluate(() => window.__mic.aborts)) >= 1 && (await p.locator('#voice-sheet').count()) === 0 && (await nov(p)).transactions.length === N0);
 await p.context().close();
