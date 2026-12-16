@@ -21,6 +21,7 @@ const SR = () => (typeof window !== 'undefined' ? window.SpeechRecognition || wi
 export const voiceSupported = () => !!SR();
 const TAP_MS = 400; // أقصر من هذا = لمسة (وضع التبديل)، وأطول = ضغط مطوّل
 const END_WAIT_MS = 1500; // أقصى انتظار للنتيجة بعد رفع الإصبع
+const AUTO_MS = 1500; // توقف الكتابة/الإملاء قبل التحليل التلقائي
 
 const FAIL = {
   unsupported: 'التعرف على الكلام غير متاح في هذا المتصفح أو داخل هذا العرض.',
@@ -100,31 +101,45 @@ export function usePushToTalk({ onText, onFail }) {
 }
 
 // زر الميكروفون الوحيد: اضغط مطولاً وتكلّم ثم ارفع إصبعك. يتحول إلى الأحمر وينبض أثناء الاستماع.
-export function HoldMic({ onText, onFail, className = '', idleLabel = 'تسجيل صوتي', idleHint = 'اضغط مطولاً وتكلّم', big = false }) {
+// شاشات اللمس (الآيفون): المتصفح لا يسمح بتشغيل الميكروفون إلا عند رفع الإصبع (touchend)، لا عند بدء الضغط،
+// فالضغط المطوّل لا يمكن أن يبدأ الاستماع. لذلك على اللمس: المس وتكلّم، وينتهي الاستماع تلقائياً عند سكوتك أو بلمسة ثانية.
+// بالفأرة يبقى الضغط المطوّل.
+const coarse = () => { try { return window.matchMedia('(pointer: coarse)').matches; } catch (e) { return false; } };
+export function HoldMic({ onText, onFail, className = '', idleLabel = 'تسجيل صوتي', idleHint, big = false }) {
   const ptt = usePushToTalk({ onText, onFail });
+  const touch = useMemo(coarse, []);
+  if (idleHint == null) idleHint = touch ? 'المس وتكلّم' : 'اضغط مطولاً وتكلّم';
   const down = useRef(0);
   const toggled = useRef(false);
-  const [, setTg] = useState(false); // لإظهار «المس للإنهاء»
+  const [tg, setTg] = useState(''); // لإظهار «المس للإنهاء»
+  const onTouchEnd = (e) => { // تفعيل المستخدم في iOS يقع هنا
+    e.preventDefault(); // لا نقرة لاحقة مكررة
+    if (ptt.state === 'rec') { toggled.current = false; ptt.stop(); return; }
+    if (ptt.state !== 'idle') return;
+    toggled.current = true; setTg('touch');
+    const x = ptt.begin();
+    if (x) x.toggle = 'auto'; // ينتهي عند سكوت المتحدث
+  };
   const onDown = (e) => {
-    if (e.button > 0) return;
+    if (e.pointerType === 'touch' || e.button > 0) return;
     e.preventDefault();
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch (er) { /* */ }
     if (ptt.state === 'rec' && toggled.current) { toggled.current = false; ptt.stop(); down.current = 0; return; } // لمسة ثانية تنهي وضع التبديل
     if (ptt.state !== 'idle') return;
-    down.current = Date.now(); toggled.current = false; setTg(false);
+    down.current = Date.now(); toggled.current = false; setTg('');
     ptt.begin();
   };
-  const onUp = () => {
-    if (!down.current) return;
+  const onUp = (e) => {
+    if (e?.pointerType === 'touch' || !down.current) return;
     const held = Date.now() - down.current; down.current = 0;
     const x = ptt.session.current;
-    if (held < TAP_MS && x && !x.done) { toggled.current = true; setTg(true); x.toggle = 'auto'; if (x.ended) ptt.stop(); return; } // لمسة قصيرة: استمر حتى اللمسة التالية أو صمت المتحدث
+    if (held < TAP_MS && x && !x.done) { toggled.current = true; setTg('tap'); x.toggle = 'auto'; if (x.ended) ptt.stop(); return; } // لمسة قصيرة: استمر حتى اللمسة التالية أو صمت المتحدث
     ptt.stop();
   };
   const rec = ptt.state === 'rec', wait = ptt.state === 'wait';
   // نص قصير يتسع لنصف عرض الشاشة: عنوان + تلميح صغير
   const label = rec ? 'أستمع…' : wait ? 'جارٍ التحليل…' : idleLabel;
-  const hint = rec ? (toggled.current ? 'المس للإنهاء' : 'ارفع إصبعك للإنهاء') : wait ? '' : idleHint;
+  const hint = rec ? (toggled.current ? (tg === 'touch' ? 'يتوقف عند سكوتك' : 'المس للإنهاء') : 'ارفع إصبعك للإنهاء') : wait ? '' : idleHint;
   return (
     <div className="relative">
       {(rec || wait) && (
@@ -132,8 +147,8 @@ export function HoldMic({ onText, onFail, className = '', idleLabel = 'تسجي�
           {ptt.live || (rec ? 'تكلّم الآن…' : '…')}
         </p>
       )}
-      <button type="button" aria-label="تسجيل صوتي: اضغط مطولاً وتكلّم" aria-pressed={rec} data-state={ptt.state}
-        onPointerDown={onDown} onPointerUp={onUp} onPointerCancel={onUp} onContextMenu={(e) => e.preventDefault()}
+      <button type="button" aria-label={`تسجيل صوتي: ${idleHint}`} aria-pressed={rec} data-state={ptt.state}
+        onPointerDown={onDown} onPointerUp={onUp} onPointerCancel={onUp} onTouchEnd={onTouchEnd} onContextMenu={(e) => e.preventDefault()}
         className={`home-voice hold-mic flex w-full items-center justify-center gap-2 rounded-2xl border-2 font-extrabold transition-colors ${big ? 'h-16 text-[16px]' : 'h-14 text-[15px]'} ${rec ? 'voice-rec border-bad bg-bad text-white' : wait ? 'border-bad/60 bg-bad/10 text-bad' : 'border-accent bg-surface text-accent'} ${className}`}>
         <Mic size={21} strokeWidth={2.5} className="shrink-0" />
         <span className="flex min-w-0 flex-col items-start leading-tight"><span className="truncate">{label}</span>{hint && <span className="hold-hint truncate text-[11px] font-bold opacity-80">{hint}</span>}</span>
@@ -157,9 +172,21 @@ export function VoiceSheet({ store, month, cats, cards = [], today, start = { ty
   };
   const [p, setP] = useState(() => (start.alts ? toP(start.alts) : null));
   const [fail, setFail] = useState(start.fail ? FAIL[start.fail] || FAIL.error : '');
+  const [failCode, setFailCode] = useState(start.fail || ''); // يُعرض للتشخيص على الجهاز
   const [typed, setTyped] = useState('');
-  const analyse = (alts) => { setFail(''); setP(toP(alts)); };
-  const failed = (why) => { setFail(FAIL[why] || FAIL.error); setP(null); };
+  const analyse = (alts) => { setFail(''); setFailCode(''); setP(toP(alts)); };
+  const failed = (why) => { setFail(FAIL[why] || FAIL.error); setFailCode(why); setP(null); };
+  // إملاء لوحة المفاتيح أو الكتابة: تُحلَّل العبارة تلقائياً بعد توقف قصير متى اكتمل المبلغ والبند، دون زر إضافي
+  const noAuto = useRef('');
+  useEffect(() => {
+    const t = typed.trim();
+    if (p || !t || t === noAuto.current) return undefined;
+    const id = setTimeout(() => {
+      const r = parsePhrase(t, ctx);
+      if (r.amountB && !r.missing.length && (r.kind !== 'expense' || r.catId)) analyse([t]);
+    }, AUTO_MS);
+    return () => clearTimeout(id);
+  }, [typed, p]); // eslint-disable-line react-hooks/exhaustive-deps
   const canSpeak = voiceSupported() && !['unsupported', 'not-allowed', 'service-not-allowed', 'offline'].includes(start.fail);
 
   return (
@@ -174,7 +201,7 @@ export function VoiceSheet({ store, month, cats, cards = [], today, start = { ty
 
         {!p && (
           <form className="flex flex-col gap-3" id="voice-type" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) analyse([typed.trim()]); }}>
-            {fail && <p className="rounded-xl bg-warn/10 px-3 py-2 text-sm font-bold text-warn" role="status">{fail} {canSpeak ? 'اضغط مطولاً على الميكروفون وتكلّم، أو اكتب العبارة.' : 'اكتب العبارة هنا، أو استخدم ميكروفون لوحة المفاتيح في الآيفون.'}</p>}
+            {fail && <p className="rounded-xl bg-warn/10 px-3 py-2 text-sm font-bold text-warn" role="status">{fail} {canSpeak ? 'جرّب الميكروفون مرة أخرى، أو اكتب العبارة.' : 'اكتب العبارة هنا، أو اضغط ميكروفون لوحة المفاتيح في الآيفون وتكلّم؛ تُحلَّل تلقائياً.'}{failCode && <span className="ms-1 text-[11px] font-normal opacity-80" id="voice-code">(رمز: {failCode})</span>}</p>}
             {canSpeak && <HoldMic onText={analyse} onFail={failed} big />}
             <div className="relative">
               <input id="voice-text" value={typed} onChange={(e) => setTyped(e.target.value)} aria-label="العبارة مكتوبة" className="input pe-4 ps-14 text-lg" placeholder="أو اكتب: عبيت السيارة بخمسة ريال" autoFocus={!canSpeak} enterKeyHint="go" />
@@ -185,8 +212,8 @@ export function VoiceSheet({ store, month, cats, cards = [], today, start = { ty
 
         {p && (
           <Review p={p} setP={setP} store={store} month={month} live={live} cards={cards}
-            again={voiceSupported() ? <HoldMic onText={analyse} onFail={failed} idleLabel="إعادة التسجيل" idleHint="اضغط مطولاً وتكلّم" /> : null}
-            onType={() => { setTyped(p.text); setP(null); }}
+            again={voiceSupported() ? <HoldMic onText={analyse} onFail={failed} idleLabel="إعادة التسجيل" /> : null}
+            onType={() => { noAuto.current = p.text.trim(); setTyped(p.text); setP(null); }}
             onCancel={onClose} onSave={onSave} />
         )}
       </div>

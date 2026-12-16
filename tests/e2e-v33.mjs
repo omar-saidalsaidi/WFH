@@ -41,8 +41,10 @@ async function open({ data, time = '2026-11-25T10:00:00+04:00', scheme = 'light'
   await p.clock.install({ time: new Date(time) });
   // البيانات تُزرع قبل تشغيل التطبيق في أول تحميل فقط، حتى لا يكتب تحميل سابق ببيانات افتراضية تنبيهاتٍ بعد المسح
   await ctx.addInitScript((v) => {
-    if (sessionStorage.getItem('e2e-seeded')) return;
-    localStorage.clear(); localStorage.setItem('salary-tracker-omr-v4', v); sessionStorage.setItem('e2e-seeded', '1');
+    // العلامة في localStorage (لكل سياق اختبار): sessionStorage لصفحات file:// في Chromium قد لا يبقى بعد إعادة التحميل،
+    // فيُعاد الزرع ويُمسح التخزين ومعه التنبيهات المحفوظة — خلل في الاختبار لا في المنصة
+    if (localStorage.getItem('e2e-seeded')) return;
+    localStorage.clear(); localStorage.setItem('salary-tracker-omr-v4', v); localStorage.setItem('e2e-seeded', '1');
   }, JSON.stringify(data || storeWith([tx('rent', 300), tx('saving', 30), tx('food', 120)])));
   await p.goto(URL); await p.clock.runFor(600);
   await toDetails(p);

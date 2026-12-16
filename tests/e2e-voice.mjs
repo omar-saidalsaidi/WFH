@@ -127,14 +127,25 @@ check('لمسة قصيرة: يستمر الاستماع والنص «المس ل
 await mic(p).click(); await p.clock.runFor(2000);
 check('لمسة ثانية: تحليل مباشر', (await p.inputValue('#v-amount')) === '10.000');
 await p.locator('#v-cancel').click(); await p.clock.runFor(200);
-// لمس حقيقي (Touch events كما في الآيفون)
-await p.evaluate(() => { window.__say = { interim: ['ثلاثة ريال بنزين'] }; });
+// لمس حقيقي (Touch events كما في الآيفون): المتصفح يسمح بتشغيل الميكروفون عند رفع الإصبع فقط
+check('على شاشة اللمس: التلميح «المس وتكلّم»', (await mic(p).innerText()).includes('المس وتكلّم'));
 const cdp = await p.context().newCDPSession(p);
-const bb = await mic(p).boundingBox(); const pt = [{ x: bb.x + bb.width / 2, y: bb.y + bb.height / 2 }];
-await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pt }); await p.clock.runFor(800);
-check('لمس مطوّل: يبدأ الاستماع', (await mic(p).getAttribute('data-state')) === 'rec');
-await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await p.clock.runFor(2000);
-check('رفع الإصبع (لمس): النتيجة 3.000 بنزين', (await p.inputValue('#v-amount')) === '3.000' && (await p.inputValue('#v-cat')) === 'fuel');
+const tap = async (scope = '') => { const bb = await mic(p, scope).boundingBox(); await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: bb.x + bb.width / 2, y: bb.y + bb.height / 2 }] }); await p.clock.runFor(120); await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); };
+await p.evaluate(() => { window.__say = { interim: ['ثلاثة ريال بنزين'], delay: 800, autoEnd: true }; });
+const s0 = await p.evaluate(() => window.__mic.starts);
+const bb = await mic(p).boundingBox();
+await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: bb.x + bb.width / 2, y: bb.y + bb.height / 2 }] }); await p.clock.runFor(300);
+check('لمس: لا تشغيل للميكروفون عند بدء اللمس (كما يشترط iOS)', (await p.evaluate(() => window.__mic.starts)) === s0);
+await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await p.clock.runFor(100);
+check('لمس: يبدأ الاستماع عند رفع الإصبع، والزر أحمر «يتوقف عند سكوتك»', (await p.evaluate(() => window.__mic.starts)) === s0 + 1 && (await mic(p).getAttribute('data-state')) === 'rec' && (await mic(p).innerText()).includes('يتوقف عند سكوتك'));
+await p.clock.runFor(2500);
+check('لمس: عند سكوت المتحدث تُحلَّل العبارة تلقائياً (3.000 بنزين)', (await p.inputValue('#v-amount')) === '3.000' && (await p.inputValue('#v-cat')) === 'fuel');
+check('لمس: لا نقرة مكررة ولا جلسة ثانية', (await p.evaluate(() => window.__mic.starts)) === s0 + 1 && (await p.locator('#voice-sheet').count()) === 1);
+await p.locator('#v-cancel').click(); await p.clock.runFor(200);
+await p.evaluate(() => { window.__say = { interim: ['اربعة ريال اكل'], delay: 200 }; });
+await tap(); await p.clock.runFor(600);
+await tap(); await p.clock.runFor(2000);
+check('لمس: لمسة ثانية تنهي الاستماع وتحلّل', (await p.inputValue('#v-amount')) === '4.000' && (await p.inputValue('#v-cat')) === 'food');
 await p.locator('#v-cancel').click(); await p.clock.runFor(200);
 await p.evaluate(() => { window.__say = { interim: ['سبعة ريال'] }; });
 await press(p, mic(p)); await p.clock.runFor(500);
@@ -216,8 +227,13 @@ console.log('6) البدائل: رفض الصلاحية، دون اتصال، م
 p = await open();
 await hold(p, { error: 'not-allowed' });
 check('رفض الميكروفون: رسالة واضحة وحقل نصي (دون زر ميكروفون)', flat(await p.locator('#voice-type').innerText()).includes('لم يُسمح باستخدام الميكروفون') && (await p.locator('#voice-sheet .hold-mic').count()) === 0);
-await p.fill('#voice-text', 'عبيت السيارة بخمسة ريال'); await p.keyboard.press('Enter'); await p.clock.runFor(100);
-check('العبارة المكتوبة تُحلَّل بالطريقة نفسها', (await p.inputValue('#v-amount')) === '5.000' && (await p.inputValue('#v-cat')) === 'fuel');
+check('رمز الخطأ ظاهر للتشخيص', (await p.locator('#voice-code').innerText()).includes('not-allowed'));
+await p.fill('#voice-text', 'عبيت السيارة'); await p.clock.runFor(2000);
+check('إملاء ناقص (بلا مبلغ): لا تحليل تلقائي', await p.locator('#voice-text').isVisible());
+await p.fill('#voice-text', 'عبيت السيارة بخمسة ريال'); await p.clock.runFor(1000);
+check('لا تحليل قبل توقف الإملاء', await p.locator('#voice-text').isVisible());
+await p.clock.runFor(800);
+check('بعد توقف الإملاء تُحلَّل العبارة تلقائياً دون زر', (await p.inputValue('#v-amount')) === '5.000' && (await p.inputValue('#v-cat')) === 'fuel');
 await p.locator('#v-save').click(); await p.clock.runFor(300);
 check('حُفظت والرصيد 8.567', (await homeBal(p)).includes('8.567'));
 await p.context().close();
