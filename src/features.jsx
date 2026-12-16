@@ -16,6 +16,7 @@ import { Card, Money, Sheet, Field, PrimaryButton, Progress, pctText, useMeta, T
 import { SpendingBehavior, SimulatorTool } from './insightsView.jsx';
 import { SavingsManager } from './savingsView.jsx';
 import { SalaryIncomeManager } from './incomeView.jsx';
+import { DataHealth } from './healthView.jsx';
 import { CriticalSettings, CriticalInsights } from './criticalView.jsx';
 
 const signed = (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${fmtShort(Math.abs(v))}`;
@@ -32,22 +33,24 @@ export function ForecastCard({ s }) {
           {bad ? <TrendingDown size={19} /> : <TrendingUp size={19} />}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block text-[13px] font-bold text-muted">{s.isPast ? 'رصيد نهاية الشهر' : 'الرصيد المتوقع نهاية الشهر'}</span>
+          <span className="block text-[13px] font-bold text-muted">{s.isPast ? 'رصيد نهاية الدورة' : 'المتوقع نهاية الدورة إن صُرفت بقية المخصصات'}</span>
           <span className={`block text-2xl font-extrabold ${bad ? 'text-bad' : ''}`}><Money v={s.forecast} /></span>
         </span>
         <span className="text-xs font-bold text-accent">{open ? 'إخفاء' : 'كيف حُسب؟'}</span>
       </button>
       {open && (
         <dl className="mt-3 flex flex-col gap-1.5 border-t border-line pt-3 text-sm">
-          <Row k="الراتب" v={s.salary} />
+          <Row k="إجمالي الدخل (الراتب + الدخل الإضافي)" v={s.totalIncome} />
+          {s.borrowed > 0 && <Row k="مبالغ مقترضة (سلف)" v={s.borrowed} signed />}
           {s.carryIn !== 0 && <Row k="رصيد مرحّل من الشهر السابق" v={s.carryIn} signed />}
-          <Row k="المدفوع فعلياً حتى الآن" v={-s.paid} signed />
-          <Row k="= الرصيد الحالي" v={s.balance} strong />
-          <Row k="مخصصات والتزامات لم تُدفع بعد" v={-s.unpaid} signed />
-          {s.paceOver > 0 && <Row k="تجاوز متوقع بحسب وتيرة الصرف اليومي" v={-s.paceOver} signed />}
-          <Row k="= المتوقع نهاية الشهر" v={s.forecast} strong />
+          <Row k="صافي المصروفات والتحويلات حتى الآن" v={-s.paid} signed />
+          <Row k="= الرصيد الفعلي الحالي" v={s.balance} strong />
+          <Row k="ما لم يُصرف بعد من مخصصات البنود" v={-s.unpaid} signed />
+          <Row k="= المتوقع إن صُرفت بقية المخصصات" v={s.forecast} strong />
+          {s.paceOver > 0 && <Row k="تجاوز إضافي متوقع بحسب وتيرة الصرف اليومي" v={-s.paceOver} signed />}
+          {s.paceOver > 0 && <Row k="= المتوقع حسب وتيرتك الحالية" v={s.paceForecast} strong />}
           <p className="mt-1 text-xs leading-relaxed text-muted">
-            يفترض التوقع أن كل بند سيُصرف مخصصه كاملاً. وإذا كانت وتيرة صرفك اليومية على بند تشغيلي أعلى من مخصصه، يُحسب على وتيرتك الفعلية حتى نهاية الشهر.
+            المدفوع داخل الرصيد مرة واحدة فقط. البند الذي تجاوز مخصصه لا يُطرح له شيء إضافي، والبند الذي لم يُصرف مخصصه كاملاً يُطرح الباقي منه فقط.
           </p>
         </dl>
       )}
@@ -120,7 +123,7 @@ export function PlanActualTable({ s, sections }) {
                     <td>{i.name}</td>
                     <td className="num">{fmtShort(i.planned)}</td>
                     <td className="num">{fmtShort(i.paid)}</td>
-                    <td className={`num font-bold ${i.remaining < 0 ? 'text-bad' : 'text-good'}`}>{i.remaining < 0 ? `عجز ${fmtShort(-i.remaining)}` : fmtShort(i.remaining)}</td>
+                    <td className={`num font-bold ${i.remaining < 0 ? 'text-bad' : 'text-good'}`}>{i.remaining < 0 ? `تجاوز ${fmtShort(-i.remaining)}` : fmtShort(i.remaining)}</td>
                     <td className={`num font-bold ${TONE[i.status].text}`}>{pctText(i.exec)}</td>
                   </tr>
                 ))}
@@ -147,7 +150,7 @@ export function AnnualView({ store, endPeriod }) {
       <div className="grid grid-cols-2 gap-2.5">
         <Stat k="إجمالي المدفوع" v={a.totals.paid} sub={`متوسط ${fmtShort(a.totals.avgPaid)} شهرياً`} />
         <Stat k="إجمالي الادخار" v={a.totals.saved} sub="المدفوع على بنود الادخار" tone="good" />
-        <Stat k="الفائض / العجز" v={a.totals.surplus} sub="الراتب − المدفوع" tone={a.totals.surplus < 0 ? 'bad' : 'good'} />
+        <Stat k="الفائض / العجز" v={a.totals.surplus} sub="الدخل − المدفوع" tone={a.totals.surplus < 0 ? 'bad' : 'good'} />
         <Stat k="اتجاه الإنفاق" v={a.trend} sub={a.trend == null ? 'يحتاج 6 أشهر على الأقل' : 'آخر 3 أشهر مقابل الثلاثة قبلها'} tone={a.trend > 0 ? 'bad' : 'good'} signed />
       </div>
 
@@ -225,6 +228,7 @@ const TOOL_GROUPS = [
     { id: 'goals', title: 'أهداف الادخار', sub: 'نسبة الإنجاز والمطلوب شهرياً', icon: Target },
     { id: 'scenario', title: 'محاكاة السيناريوهات', sub: 'جرّب تغييرات دون المساس ببياناتك', icon: FlaskConical },
     { id: 'reports', title: 'التقارير: PDF و Excel', sub: 'شهري وسنوي: المخطط والفعلي والرصيد', icon: FileSpreadsheet },
+    { id: 'health', title: 'فحص سلامة البيانات وسجل التعديلات', sub: 'المعادلات وقيمها، العمليات المؤرشفة والمتشابهة وخارج الدورة، والتراجع عن التعديلات', icon: ShieldCheck },
     { id: 'backup', title: 'النسخ الاحتياطي والاستعادة', sub: 'تصدير واستيراد كل الأشهر بصيغة JSON', icon: DatabaseBackup },
   ] },
 ];
@@ -273,6 +277,7 @@ export function ToolsTab({ store, month, act, notify, openReport, view, setView 
       {view === 'goals' && <Goals store={store} month={month} act={act} notify={notify} />}
       {view === 'scenario' && <Scenario month={month} />}
       {view === 'reports' && <Reports store={store} month={month} openReport={openReport} notify={notify} />}
+      {view === 'health' && <DataHealth store={store} month={month} act={act} notify={notify} />}
       {view === 'backup' && <Backup store={store} act={act} notify={notify} />}
     </div>
   );

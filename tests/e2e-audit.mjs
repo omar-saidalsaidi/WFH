@@ -96,7 +96,7 @@ check('بندا الادخار والطوارئ مصنفان', (await p.getByTex
 await nav(p, 'الرئيسية');
 await p.locator('.notif-bell').click(); await p.clock.runFor(200);
 const nt = flat(await p.getByRole('dialog', { name: 'التنبيهات' }).innerText());
-check('تنبيه: المخصصات أكبر من الأموال المتاحة (89.101، 89.89٪)', nt.includes('المخصصات أكبر من الأموال المتاحة') && nt.includes('89.101') && nt.includes('89.89٪'), nt);
+check('تنبيه: عجز في الميزانية المخططة (89.101، 89.89٪)', nt.includes('عجز في الميزانية المخططة') && nt.includes('89.101') && nt.includes('89.89٪'), nt);
 check('لا تنبيه عدم تطابق، ولا تكرار في البيانات المرجعية', !nt.includes('عدم تطابق') && !nt.includes('عملية مكررة'));
 await p.locator('.notif-bell').click(); await p.clock.runFor(150);
 // نوع البند في نافذة التعديل

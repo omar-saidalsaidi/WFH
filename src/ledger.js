@@ -1,0 +1,162 @@
+// عمليات تعديل البنود والعمليات المالية داخل شهر واحد (دوال صافية، مغطاة باختبارات في tests/ledger.test.mjs)
+//
+// القواعد:
+// - العملية تحتفظ بمعرّفها وتاريخ إدخالها (created) عند تعديلها أو نقلها؛ لا تُنشأ عملية جديدة ولا تُكرر.
+// - النقل وإعادة التصنيف لا يغيّران أي مبلغ، فلا يتغير صافي المصروفات.
+// - لا تُحذف عملية مالية إلا بطلب صريح (purge) من المستخدم.
+// - المبالغ بالبيسة لتجنب أخطاء الفاصلة العائمة.
+import { toBaisa, txType, itemFund } from './finance.js';
+import { cycleRange } from './schedule.js';
+
+const fromB = (b) => b / 1000;
+const hasItem = (month, id) => month.categories.some((c) => c.id === id);
+const itemOf = (month, id) => month.categories.find((c) => c.id === id);
+const fail = (month, note) => ({ month, ok: false, note });
+
+// تعديل عملية (المبلغ، البند، التاريخ، الملاحظة، النوع) مع الاحتفاظ بمعرّفها
+export function editTx(month, id, patch, now = Date.now()) {
+  const t = month.transactions.find((x) => x.id === id);
+  if (!t) return fail(month, 'العملية غير موجودة.');
+  const next = { ...t, ...patch, id: t.id, created: t.created, edited: now };
+  if (!(next.amount > 0)) return fail(month, 'المبلغ يجب أن يكون أكبر من صفر.');
+  next.amount = fromB(toBaisa(next.amount));
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(next.date || '')) return fail(month, 'التاريخ غير صحيح.');
+  const k = txType(next);
+  if (k === 'expense') delete next.type;
+  if (k === 'transfer') {
+    if (!next.account || !next.to || next.account === next.to) return fail(month, 'اختر حسابين مختلفين للتحويل.');
+    next.catId = null;
+  } else {
+    const c = itemOf(month, next.catId);
+    if (!c) return fail(month, 'اختر بنداً موجوداً.');
+    if (k === 'withdrawal' && itemFund(c) === 'expense') return fail(month, 'السحب يكون من بند ادخار أو صندوق طوارئ.');
+    // البطاقة تتبع البند الجديد عند النقل
+    if (patch.catId && patch.catId !== t.catId) next.account = c.account;
+    delete next.to;
+  }
+  return { month: { ...month, transactions: month.transactions.map((x) => (x.id === id ? next : x)) }, ok: true, moved: patch.catId && patch.catId !== t.catId };
+}
+
+// نقل كل عمليات بند إلى بند آخر (بالمعرّفات نفسها)
+export function moveItemTxs(month, fromId, toId) {
+  const to = itemOf(month, toId);
+  if (!to || fromId === toId) return fail(month, 'اختر بنداً آخر موجوداً.');
+  let n = 0;
+  const transactions = month.transactions.map((t) => {
+    if (t.catId !== fromId || txType(t) === 'transfer') return t;
+    n++;
+    return { ...t, catId: toId, account: to.account, movedFrom: t.movedFrom || fromId };
+  });
+  return { month: { ...month, transactions }, ok: true, count: n };
+}
+
+// حذف بند له عمليات: move (نقلها إلى بند آخر ثم حذف البند) · archive (أرشفته وتبقى عملياته محسوبة) · purge (حذف البند وعملياته بعد تأكيد صريح)
+export function deleteItem(month, id, mode, targetId) {
+  if (!hasItem(month, id)) return fail(month, 'البند غير موجود.');
+  const count = month.transactions.filter((t) => t.catId === id).length;
+  const drop = (m) => ({ ...m, categories: m.categories.filter((c) => c.id !== id) });
+  if (count === 0) return { month: drop(month), ok: true, count: 0, mode: 'delete' };
+  if (mode === 'archive') return { month: { ...month, categories: month.categories.map((c) => (c.id === id ? { ...c, archived: true } : c)) }, ok: true, count, mode };
+  if (mode === 'move') {
+    const r = moveItemTxs(month, id, targetId);
+    if (!r.ok) return r;
+    return { month: drop(r.month), ok: true, count, mode };
+  }
+  if (mode === 'purge') return { month: { ...drop(month), transactions: month.transactions.filter((t) => t.catId !== id) }, ok: true, count, mode };
+  return fail(month, 'اختر طريقة التعامل مع عمليات البند.');
+}
+
+// دمج بند في آخر: تنتقل العمليات والمخصص (المصدر غير المؤرشف) إلى الهدف، ثم يُحذف المصدر
+export function mergeItems(month, srcId, dstId) {
+  const src = itemOf(month, srcId), dst = itemOf(month, dstId);
+  if (!src || !dst || srcId === dstId) return fail(month, 'اختر بندين مختلفين.');
+  const r = moveItemTxs(month, srcId, dstId);
+  const budget = fromB(toBaisa(dst.budget) + (src.archived ? 0 : toBaisa(src.budget)));
+  return {
+    month: { ...r.month, categories: r.month.categories.filter((c) => c.id !== srcId).map((c) => (c.id === dstId ? { ...c, budget } : c)) },
+    ok: true, count: r.count,
+  };
+}
+
+// نقل جزء من المخصص بين بندين: إجمالي المخصصات لا يتغير
+export function moveBudget(month, fromId, toId, amount) {
+  const a = itemOf(month, fromId), b = itemOf(month, toId);
+  const x = toBaisa(amount);
+  if (!a || !b || fromId === toId) return fail(month, 'اختر بندين مختلفين.');
+  if (!(x > 0)) return fail(month, 'أدخل مبلغاً أكبر من صفر.');
+  if (x > toBaisa(a.budget)) return fail(month, `المبلغ أكبر من مخصص «${a.name}» (${a.budget}).`);
+  return {
+    month: { ...month, categories: month.categories.map((c) => (c.id === fromId ? { ...c, budget: fromB(toBaisa(c.budget) - x) } : c.id === toId ? { ...c, budget: fromB(toBaisa(c.budget) + x) } : c)) },
+    ok: true,
+  };
+}
+
+// إسناد عمليات بلا بند (من بنود حُذفت في إصدارات سابقة) إلى بند موجود
+export function assignOrphans(month, toId) {
+  const to = itemOf(month, toId);
+  if (!to) return fail(month, 'اختر بنداً موجوداً.');
+  const known = new Set(month.categories.map((c) => c.id));
+  let n = 0;
+  const transactions = month.transactions.map((t) => {
+    if (txType(t) === 'transfer' || known.has(t.catId)) return t;
+    n++;
+    return { ...t, movedFrom: t.catId, catId: toId, account: to.account };
+  });
+  return { month: { ...month, transactions }, ok: true, count: n };
+}
+
+// نقل عملية إلى سجل دورة أخرى (عند تسجيلها في الدورة الخطأ)؛ يُشترط وجود البند نفسه في الدورة الهدف
+export function moveTxToMonth(store, fromMonthId, txId, toMonthId) {
+  const src = store.months.find((m) => m.id === fromMonthId), dst = store.months.find((m) => m.id === toMonthId);
+  const t = src?.transactions.find((x) => x.id === txId);
+  if (!src || !dst || !t || src.id === dst.id) return { store, ok: false, note: 'تعذّر النقل.' };
+  if (txType(t) !== 'transfer' && !hasItem(dst, t.catId)) return { store, ok: false, note: `البند غير موجود في «${dst.label}».` };
+  const months = store.months.map((m) => {
+    if (m.id === src.id) return { ...m, transactions: m.transactions.filter((x) => x.id !== txId) };
+    if (m.id === dst.id) return { ...m, transactions: [...m.transactions, { ...t, movedFromMonth: src.id }] };
+    return m;
+  });
+  return { store: { ...store, months }, ok: true };
+}
+
+// ---------- فحص سلامة البيانات لشهر (قراءة فقط، لا يغيّر شيئاً) ----------
+// similar: عمليات بنفس المبلغ على البند نفسه أو بالملاحظة نفسها داخل الدورة — للمراجعة فقط، ولا تُعدّ تكراراً مؤكداً
+export function monthHealth(month, settings = {}) {
+  const known = new Map(month.categories.map((c) => [c.id, c]));
+  const real = month.transactions.filter((t) => txType(t) !== 'transfer');
+  const orphans = real.filter((t) => !known.has(t.catId));
+  const archived = month.categories.filter((c) => c.archived).map((c) => {
+    const txs = real.filter((t) => t.catId === c.id);
+    return { item: c, count: txs.length, total: fromB(txs.reduce((a, t) => a + toBaisa(t.amount), 0)) };
+  }).filter((x) => x.count > 0);
+  const range = month.period ? cycleRange(month.period, settings) : null;
+  const outside = range ? month.transactions.filter((t) => t.date < range.start || t.date > range.end) : [];
+  const groups = new Map();
+  for (const t of real) {
+    const k = `${txType(t)}|${toBaisa(t.amount)}|${t.catId}`;
+    groups.set(k, [...(groups.get(k) || []), t]);
+    const note = (t.note || '').trim();
+    if (note) { const kn = `${txType(t)}|${toBaisa(t.amount)}|n:${note}`; groups.set(kn, [...(groups.get(kn) || []), t]); }
+  }
+  const seen = new Set();
+  const similar = [];
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    const sig = list.map((t) => t.id).sort().join(',');
+    if (seen.has(sig)) continue;
+    seen.add(sig);
+    similar.push([...list].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.created || 0) - (b.created || 0))));
+  }
+  return { orphans, archived, outside, range, similar };
+}
+
+// توقيع ثابت لمحتوى شهر (لاكتشاف تغيّره قبل التراجع)
+// تسلسل ثابت بمفاتيح مرتبة، فلا يتغير التوقيع بإعادة ترتيب الحقول عند التحميل
+const stable = (v) => (Array.isArray(v) ? `[${v.map(stable).join(',')}]` : v && typeof v === 'object'
+  ? `{${Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${stable(v[k])}`).join(',')}}` : JSON.stringify(v ?? null));
+export function monthSig(m) {
+  const s = stable(m);
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return `${s.length}:${(h >>> 0).toString(36)}`;
+}

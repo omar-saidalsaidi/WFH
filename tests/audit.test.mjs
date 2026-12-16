@@ -176,7 +176,8 @@ test('دورة الراتب تمتد بين شهرين: راتب نوفمبر ه
 
 test('مطابقة المؤشرات تكشف أي تعارض', () => {
   const s = S(novMonth());
-  assert.deepEqual(checkSummary({ ...s, balance: s.balance + 1 }), ['الرصيد الفعلي = المتاح − صافي الخارج']);
+  assert.deepEqual(checkSummary({ ...s, balance: s.balance + 1 }), ['الرصيد الفعلي = المتاح − صافي الخارج', 'المتوقع = الرصيد − غير المصروف من المخصصات']);
+  assert.deepEqual(checkSummary({ ...s, planned: s.planned + 1, afterAllocations: s.afterAllocations - 1, allocRemaining: s.allocRemaining + 1 }).includes('مجموع مخصصات البنود = إجمالي المخصصات'), true);
 });
 
 test('التوافق: العمليات القديمة بلا نوع = مصروف، والنسخ الاحتياطي يقبل التحويل الداخلي', () => {

@@ -96,7 +96,7 @@ check('الألوان ثابتة عند تغيير الشهر (إعداد عام
 p = await open({ data: { ...seed, settings: { cardColors: { balance: '#9B3030', salary: null }, payDay: 23, sortModes: {} }, months: [mk('cur', P, [...curTx, tx('rent', 400, `${P}-05`)])] } });
 const neg = await p.locator('.balance-card .text-bad').first().evaluate((el) => ({ c: getComputedStyle(el).color, bg: getComputedStyle(el.closest('span.inline-block') || el.parentElement).backgroundColor }));
 check('العجز يظهر أحمر على شارة محايدة فوق البطاقة الحمراء', neg.c === 'rgb(220, 38, 38)' && neg.bg === 'rgb(255, 255, 255)', JSON.stringify(neg));
-check('شارة تحذير العجز ظاهرة', await p.getByText(/عجز: المصروف تجاوز إجمالي الدخل/).isVisible());
+check('شارة تحذير العجز ظاهرة', await p.getByText(/عجز نقدي: صافي المصروفات تجاوز الأموال المتاحة/).isVisible());
 // استعادة الافتراضي
 await p.getByRole('button', { name: 'لون بطاقة الرصيد المتبقي' }).click(); await p.clock.runFor(400);
 await p.getByRole('button', { name: 'استعادة اللون الافتراضي' }).click();

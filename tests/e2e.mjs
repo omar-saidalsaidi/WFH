@@ -77,13 +77,13 @@ console.log('2) التوقع والمخطط والفعلي');
 // بطاقة التوقع انتقلت إلى الأدوات ← إدارة الادخار (الإصدار 3.3)
 await p.getByRole('navigation').getByText('الأدوات', { exact: true }).click(); await p.waitForTimeout(200);
 await p.getByRole('button', { name: /إدارة الادخار/ }).click(); await p.waitForTimeout(300);
-const forecastTxt = await p.locator('text=الرصيد المتوقع نهاية الشهر').first().locator('xpath=..').innerText();
-// المدفوع 254، الرصيد 506، غير المدفوع: ادخار 50 + بنزين 80 + ترفيه 6 = 136 => 370 (قد يزيد بالوتيرة إن وُجد صرف يومي)
-const expected = day >= 5 ? 370 - Math.max(0, (34 / day) * new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - 40) : 370;
+const forecastTxt = await p.locator('text=المتوقع نهاية الدورة إن صُرفت بقية المخصصات').first().locator('xpath=..').innerText();
+// المدفوع 254، الرصيد 506، ما لم يُصرف من المخصصات: ادخار 50 + بنزين 80 + ترفيه 6 = 136 => 370 (وتيرة الصرف تُعرض منفصلة)
+const expected = 370;
 const shown = Number((forecastTxt.match(/-?[\d,]+\.\d+/) || ['NaN'])[0].replace(/,/g, ''));
 check('قيمة الرصيد المتوقع', Math.abs(shown - expected) < 0.002, `(${shown} / متوقع ${expected.toFixed(3)})`);
 await p.getByRole('button', { name: /كيف حُسب/ }).click();
-check('تفصيل التوقع ظاهر', await p.getByText('مخصصات والتزامات لم تُدفع بعد').isVisible());
+check('تفصيل التوقع ظاهر', await p.getByText('ما لم يُصرف بعد من مخصصات البنود').isVisible());
 await p.getByRole('button', { name: 'رجوع للأدوات' }).click(); await p.waitForTimeout(150);
 await p.getByRole('navigation').getByText('الرئيسية', { exact: true }).click(); await p.waitForTimeout(200);
 const funRow = await p.getByRole('button', { name: 'تسجيل مصروف على ترفيه' }).innerText();

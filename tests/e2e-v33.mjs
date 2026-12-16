@@ -36,9 +36,12 @@ async function open({ data, time = '2026-11-25T10:00:00+04:00', scheme = 'light'
   p.on('pageerror', (e) => errs.push(e.message));
   p.on('console', (m) => m.type() === 'error' && !/net::ERR|Failed to load resource/.test(m.text()) && errs.push(m.text()));
   await p.clock.install({ time: new Date(time) });
-  await p.goto(URL);
-  await p.evaluate((v) => { localStorage.clear(); sessionStorage.clear(); localStorage.setItem('salary-tracker-omr-v4', JSON.stringify(v)); }, data || storeWith([tx('rent', 300), tx('saving', 30), tx('food', 120)]));
-  await p.reload(); await p.clock.runFor(600);
+  // البيانات تُزرع قبل تشغيل التطبيق في أول تحميل فقط، حتى لا يكتب تحميل سابق ببيانات افتراضية تنبيهاتٍ بعد المسح
+  await ctx.addInitScript((v) => {
+    if (sessionStorage.getItem('e2e-seeded')) return;
+    localStorage.clear(); localStorage.setItem('salary-tracker-omr-v4', v); sessionStorage.setItem('e2e-seeded', '1');
+  }, JSON.stringify(data || storeWith([tx('rent', 300), tx('saving', 30), tx('food', 120)])));
+  await p.goto(URL); await p.clock.runFor(600);
   return p;
 }
 const store = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('salary-tracker-omr-v4')));
@@ -76,7 +79,7 @@ check('الرئيسية تتحدث فوراً (900 − 450 = 450)', (await p.loc
 await tool(p, /إدارة الادخار/);
 const sv = (await p.locator('.savings-card').innerText()).replace(/\s+/g, ' ');
 check('بطاقة الادخار في الأدوات: المخصص 50، الفعلي 30، المتبقي 20، 40٪', sv.includes('الادخار المخصص 50') && sv.includes('الادخار الفعلي 30') && sv.includes('المتبقي 20') && sv.includes('40٪'), sv);
-check('بطاقة التوقع انتقلت إلى قسم الادخار', await p.getByText('الرصيد المتوقع نهاية الشهر').isVisible());
+check('بطاقة التوقع انتقلت إلى قسم الادخار', await p.getByText('المتوقع نهاية الدورة إن صُرفت بقية المخصصات').isVisible());
 await p.getByRole('button', { name: 'تعديل مخصص الادخار' }).click(); await p.fill('#sv-saving', '60'); await p.getByRole('button', { name: 'حفظ المخصص' }).click(); await p.clock.runFor(150);
 let s = await store(p);
 check('تعديل مخصص الادخار للشهر الحالي فقط', s.months.find((m) => m.id === 'cur').categories.find((c) => c.id === 'saving').budget === 60 && s.months.find((m) => m.id === 'prev').categories.find((c) => c.id === 'saving').budget === 50);

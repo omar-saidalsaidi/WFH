@@ -184,8 +184,11 @@ await p.getByRole('button', { name: 'حذف', exact: true }).click(); await p.ge
 check('البنود', 'السحب يحذف بنداً بلا عمليات', !month(await store(p), 'cur').categories.some((c) => c.name === 'قهوة'));
 await swipe('ترفيه وسينما');
 await p.getByRole('button', { name: 'حذف', exact: true }).click();
-check('البنود', 'السحب على بند له عمليات يعرض «أرشفة»', await p.getByRole('button', { name: 'له عمليات: أرشفة؟' }).isVisible());
-await p.getByRole('button', { name: 'له عمليات: أرشفة؟' }).click(); await p.waitForTimeout(150);
+check('البنود', 'السحب على بند له عمليات يعرض «خيارات الحذف»', await p.getByRole('button', { name: 'له عمليات: خيارات الحذف' }).isVisible());
+await p.getByRole('button', { name: 'له عمليات: خيارات الحذف' }).click(); await p.waitForTimeout(200);
+check('البنود', 'خيارات الحذف: نقل أو أرشفة أو حذف صريح', await p.locator('#delete-item-panel').isVisible());
+await p.locator('#delete-item-panel input[value="archive"]').check();
+await p.locator('#delete-item-panel').getByRole('button', { name: 'تنفيذ' }).click(); await p.waitForTimeout(200);
 cur = month(await store(p), 'cur');
 check('البنود', 'السحب أرشف البند ولم يحذف عملياته', cur.categories.find((c) => c.id === 'fun').archived === true && cur.transactions.some((t) => t.catId === 'fun'));
 h = await hero(p);

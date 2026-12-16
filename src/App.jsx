@@ -23,6 +23,8 @@ import { monthSummary, monthAlerts, closingBalance, remainingInfo, toBaisa, sumO
 import { PlanActualTable, AnnualView, ToolsTab } from './features.jsx';
 import { MonthReport, AnnualReport, annualText } from './reports.jsx';
 import { applySectionOp } from './sections.js';
+import { editTx, deleteItem as deleteItemOp, mergeItems, moveBudget, assignOrphans, moveTxToMonth } from './ledger.js';
+import { entryFor, pushAudit, undoEntry, markUndone } from './audit.js';
 import { ManageSectionsSheet, SectionRenameSheet } from './sectionsView.jsx';
 import { ColorPicker } from './colorView.jsx';
 import { KINDS, KIND_ORDER } from './insights.js';
@@ -57,13 +59,14 @@ function reportText(data) {
   L.push(`الادخار الفعلي: ${fmt(sm.saving)} ر.ع · صندوق الطوارئ: ${fmt(sm.emergency)} ر.ع`);
   L.push(`إجمالي المدخر والمحتجز: ${fmt(sm.held)} ر.ع (${pct2(sm.savingRate)} من الدخل)`);
   L.push(`المصروفات الفعلية باستثناء الادخار والطوارئ: ${fmt(sm.consumption)} ر.ع`);
-  L.push(`المتوقع نهاية الشهر: ${fmt(data.summary.forecast)} ر.ع`);
-  if (data.spent > data.available) L.push(`⚠️ عجز: تجاوز المدفوع المتاح بـ ${fmtShort(data.spent - data.available)} ر.ع`);
+  L.push(`المتوقع نهاية الدورة إن صُرفت بقية المخصصات: ${fmt(data.summary.forecast)} ر.ع`);
+  if (data.spent > data.available) L.push(`⚠️ عجز نقدي: صافي المصروفات تجاوز الأموال المتاحة بـ ${fmtShort(data.spent - data.available)} ر.ع`);
+  if (data.summary.overAllocated) L.push(`⚠️ عجز في الميزانية المخططة: المخصصات تزيد على الأموال المتاحة بـ ${fmtShort(-data.summary.afterAllocations)} ر.ع`);
   for (const g of data.groups) {
     L.push('');
     L.push(`▪️ ${g.label} (${fmtShort(g.budget)} ر.ع)`);
     for (const c of g.list) {
-      const tail = c.remaining < 0 ? `🔴 عجز ${fmtShort(-c.remaining)}` : `متبقي ${fmtShort(c.remaining)}`;
+      const tail = c.remaining < 0 ? `🔴 تجاوز المخصص ${fmtShort(-c.remaining)}` : `متبقي ${fmtShort(c.remaining)}`;
       const rp = c.rem.pct == null ? 'بلا مخصص' : `النسبة المتبقية ${pctLabel(c.rem.pct)}`;
       L.push(`- ${c.name}: المخصص ${fmtShort(c.planned)} · المصروف ${fmtShort(c.paid)} · ${tail} · ${rp}`);
     }
@@ -84,13 +87,46 @@ export default function App() {
   const state = store.months.find((m) => m.id === store.activeId) || store.months[0];
   // كل التعديلات تُطبَّق على الشهر النشط فقط
   const setState = (fn) => setStore((st) => ({ ...st, months: st.months.map((m) => (m.id === st.activeId ? fn(m) : m)) }));
+  // تعديل مالي مُدقَّق على الشهر النشط: يُطبَّق مرة واحدة ويُسجَّل في سجل التدقيق مع نسخة ما قبله للتراجع
+  const change = (label, fn) => {
+    const r = fn(state);
+    if (!r.ok) return r;
+    setStore((st) => ({ ...st, months: st.months.map((m) => (m.id === state.id ? r.month : m)) }));
+    pushAudit(entryFor(label, state, r.month));
+    return r;
+  };
+  // تزامن بين النوافذ/الألسنة: إذا حفظت نافذة أخرى بيانات أحدث تُحمَّل هنا بدل أن تُستبدل ببيانات قديمة
+  // واحتياطاً: عند العودة إلى النافذة يُقارن المحفوظ بما في الذاكرة ويُحمَّل الأحدث
+  const savedRaw = useRef((() => { try { return localStorage.getItem(STORE_KEY); } catch (e) { return null; } })());
+  useEffect(() => {
+    const reload = () => { try { const raw = localStorage.getItem(STORE_KEY); if (raw && raw !== savedRaw.current) { savedRaw.current = raw; setStore(loadStore()); } } catch (x) { /* تجاهل */ } };
+    const onStorage = (e) => { if (e.key === STORE_KEY && e.newValue) reload(); };
+    const onVis = () => { if (document.visibilityState === 'visible') reload(); };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('focus', reload);
+    document.addEventListener('visibilitychange', onVis);
+    return () => { window.removeEventListener('storage', onStorage); window.removeEventListener('focus', reload); document.removeEventListener('visibilitychange', onVis); };
+  }, []);
   const [monthSheet, setMonthSheet] = useState(false);
   const [tab, setTab] = useState(() => { try { return sessionStorage.getItem('st4-tab') || 'home'; } catch (e) { return 'home'; } });
   const [report, setReport] = useState(false);
   const [sheet, setSheet] = useState(null);
   const [toast, setToast] = useState('');
 
-  useEffect(() => { try { localStorage.setItem(STORE_KEY, JSON.stringify(store)); } catch (e) { /* تجاهل */ } }, [store]);
+  // الحفظ لا يستبدل تعديلات نافذة أخرى: إن تغيّر المحفوظ منذ آخر قراءة/كتابة هنا، تُحمَّل النسخة الأحدث بدل الكتابة فوقها
+  useEffect(() => {
+    try {
+      const raw = JSON.stringify(store);
+      if (raw === savedRaw.current) return;
+      const disk = localStorage.getItem(STORE_KEY);
+      if (disk && savedRaw.current && disk !== savedRaw.current && disk !== raw) {
+        savedRaw.current = disk; setStore(loadStore());
+        setToast('حُدّثت البيانات من نافذة أخرى؛ تحقّق من آخر تعديل وأعده إن لزم');
+        return;
+      }
+      localStorage.setItem(STORE_KEY, raw); savedRaw.current = raw;
+    } catch (e) { /* تجاهل */ }
+  }, [store]);
   useEffect(() => { try { sessionStorage.setItem('st4-tab', tab); } catch (e) { /* تجاهل */ } window.scrollTo(0, 0); }, [tab]);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 2400); return () => clearTimeout(t); }, [toast]);
 
@@ -163,11 +199,34 @@ export default function App() {
 
   const act = {
     addTx: (tx) => setState((s) => ({ ...s, transactions: [...s.transactions, { ...tx, id: uid(), created: Date.now() }] })),
-    delTx: (id) => setState((s) => ({ ...s, transactions: s.transactions.filter((t) => t.id !== id) })),
-    updateCat: (id, patch) => setState((s) => ({
-      ...s,
-      categories: s.categories.map((c) => (c.id === id ? { ...c, ...patch } : c)),
-    })),
+    delTx: (id) => {
+      const t = state.transactions.find((x) => x.id === id);
+      return change(`حذف عملية ${t ? fmtShort(t.amount) : ''} ر.ع (${t ? dateLabel(t.date) : ''})`, (m) => ({ ok: !!t, month: { ...m, transactions: m.transactions.filter((x) => x.id !== id) } }));
+    },
+    editTx: (id, patch, label) => change(label || 'تعديل عملية', (m) => editTx(m, id, patch)),
+    deleteItem: (id, mode, targetId, label) => {
+      if (mode === 'purge') saveSnapshot(store, 'قبل حذف بند مع عملياته');
+      return change(label, (m) => deleteItemOp(m, id, mode, targetId));
+    },
+    mergeItems: (src, dst, label) => change(label, (m) => mergeItems(m, src, dst)),
+    moveBudget: (from, to, amount, label) => change(label, (m) => moveBudget(m, from, to, amount)),
+    assignOrphans: (to, label) => change(label, (m) => assignOrphans(m, to)),
+    moveTxToMonth: (txId, toMonthId) => {
+      const r = moveTxToMonth(store, state.id, txId, toMonthId);
+      // يمس شهرين، فيُسجَّل للاطلاع ولا يُتراجع عنه من السجل (يُعاد بالنقل العكسي)
+      if (r.ok) { pushAudit({ ...entryFor(`نقل عملية إلى «${store.months.find((m) => m.id === toMonthId)?.label}»`, state, r.store.months.find((m) => m.id === state.id)), noUndo: true }); setStore(r.store); }
+      return r;
+    },
+    undoAudit: (e) => {
+      const r = undoEntry(store, e);
+      if (r.ok) { setStore(r.store); markUndone(e.id); }
+      return r;
+    },
+    updateCat: (id, patch) => {
+      const c = state.categories.find((x) => x.id === id);
+      const label = c && patch.budget != null && patch.budget !== c.budget ? `مخصص «${c.name}»: ${fmtShort(c.budget)} ← ${fmtShort(patch.budget)}` : `تعديل البند «${patch.name || c?.name || ''}»`;
+      return change(label, (m) => ({ ok: !!c, month: { ...m, categories: m.categories.map((x) => (x.id === id ? { ...x, ...patch } : x)) } }));
+    },
     addCat: (c) => setState((s) => ({ ...s, categories: [...s.categories, c] })),
     // حذف البند لا يمسح مصروفاته المسجلة، فتبقى ضمن المصروف الفعلي
     delCat: (id) => setState((s) => ({ ...s, categories: s.categories.filter((c) => c.id !== id) })),
@@ -300,7 +359,7 @@ function HomeTab({ data, store, month, act, notify, openSheet, critByItem = {}, 
   const onCardColor = (which) => setCardColor(which);
   useEffect(() => { try { localStorage.setItem(`${STORAGE_KEY}-open`, JSON.stringify(open)); } catch (e) { /* تجاهل */ } }, [open]);
   useEffect(() => { try { localStorage.setItem(`${STORAGE_KEY}-view`, view); } catch (e) { /* تجاهل */ } }, [view]);
-  // العجز يُقاس على المتاح (الراتب + الرصيد المرحّل)
+  // العجز النقدي يُقاس على الأموال المتاحة (الدخل + السلف + الرصيد المرحّل)
   const over = round3(data.spent - data.available);
   const pct = data.available > 0 ? Math.min(100, (data.spent / data.available) * 100) : 100;
   const sections = view === 'card' ? data.cardGroups : data.groups;
@@ -308,6 +367,8 @@ function HomeTab({ data, store, month, act, notify, openSheet, critByItem = {}, 
 
   // حذف آمن: البند الذي له عمليات يُؤرشف ولا يُحذف، فتبقى عملياته مرتبطة ومحسوبة
   const removeItem = (c) => {
+    // بند له عمليات: لا أرشفة صامتة؛ تُفتح خيارات الحذف (نقل العمليات، أرشفة، حذف بتأكيد صريح)
+    if (paysOf(c.id) > 0) { setSwiped(null); setEditor({ item: c, del: true }); return; }
     const r = act.sectionOp({ type: 'deleteItem', id: c.id }, 'current');
     setSwiped(null); setEditor(null);
     notify(r.archived ? `«${c.name}» له عمليات مسجلة، فنُقل إلى الأرشيف بدل حذفه` : `تم حذف بند ${c.name}`);
@@ -335,7 +396,7 @@ function HomeTab({ data, store, month, act, notify, openSheet, critByItem = {}, 
           <div className="min-w-0 flex-1">
             {over > 0 && (
               <div className="mb-3 flex w-fit items-center gap-2 rounded-full bg-bad px-3 py-1.5 text-sm font-extrabold text-white ring-2 ring-white/70">
-                <TriangleAlert size={16} />عجز: المصروف تجاوز إجمالي الدخل{data.carryIn ? ' والمرحّل' : ''} بـ <span className="num">{fmtShort(over)}</span> ر.ع
+                <TriangleAlert size={16} />عجز نقدي: صافي المصروفات تجاوز الأموال المتاحة بـ <span className="num">{fmtShort(over)}</span> ر.ع
               </div>
             )}
             <p className="text-[13px] font-bold text-hpink/75">الرصيد الفعلي المتاح · {data.label.replace(/^راتب /, '')}</p>
@@ -434,6 +495,26 @@ function HomeTab({ data, store, month, act, notify, openSheet, critByItem = {}, 
       )}
       {editor && (
         <ItemSheet item={editor.item} defaults={editor.defaults} onClose={() => setEditor(null)} onDelete={removeItem}
+          startDelete={!!editor.del} txCount={editor.item ? paysOf(editor.item.id) : 0}
+          others={data.allCats.filter((c) => !c.archived && c.id !== editor.item?.id)}
+          onItemOp={(op) => {
+            const c = editor.item;
+            const target = data.allCats.find((x) => x.id === op.target);
+            let r;
+            if (op.type === 'delete') {
+              const what = { move: `حذف «${c.name}» ونقل عملياته (${paysOf(c.id)}) إلى «${target?.name}»`, archive: `أرشفة «${c.name}» مع عملياته`, purge: `حذف «${c.name}» مع ${paysOf(c.id)} عملية` }[op.mode];
+              r = act.deleteItem(c.id, op.mode, op.target, what);
+              if (r.ok) notify(op.mode === 'move' ? `نُقلت ${r.count} عملية إلى «${target?.name}» وحُذف البند` : op.mode === 'archive' ? `أُرشف «${c.name}» وتبقى عملياته محسوبة` : `حُذف «${c.name}» و${r.count} عملية`);
+            } else if (op.type === 'merge') {
+              r = act.mergeItems(c.id, op.target, `دمج «${c.name}» في «${target?.name}»`);
+              if (r.ok) notify(`دُمج «${c.name}» في «${target?.name}» (${r.count} عملية)`);
+            } else if (op.type === 'budget') {
+              r = act.moveBudget(c.id, op.target, op.amount, `نقل ${fmtShort(op.amount)} ر.ع من مخصص «${c.name}» إلى «${target?.name}»`);
+              if (r.ok) notify(`نُقل ${fmtShort(op.amount)} ر.ع من المخصص إلى «${target?.name}»`);
+            }
+            if (r && r.ok) setEditor(null);
+            return r;
+          }}
           onSave={(patch) => {
             if (editor.item) { act.updateCat(editor.item.id, patch); notify(`تم تحديث ${patch.name}`); }
             else { act.addCat({ id: `c${uid()}`, custom: true, ...patch }); notify(`أُضيف بند ${patch.name}`); }
@@ -560,7 +641,7 @@ function SwipeRow({ id, swiped, setSwiped, onDelete, archive, surface, dark, chi
       <div className="absolute inset-y-0 right-0 flex bg-bad" style={{ width: Math.max(W, -x) }} aria-hidden={!open}>
         <button tabIndex={open ? 0 : -1} onClick={() => (confirm ? onDelete() : setConfirm(true))}
           className="flex h-full w-full flex-col items-center justify-center gap-0.5 px-2 text-sm font-extrabold text-white">
-          <Trash2 size={18} />{confirm ? (archive ? 'له عمليات: أرشفة؟' : 'تأكيد حذف البند؟') : 'حذف'}
+          <Trash2 size={18} />{confirm ? (archive ? 'له عمليات: خيارات الحذف' : 'تأكيد حذف البند؟') : 'حذف'}
         </button>
       </div>
       <div className="relative bg-surface" style={{
@@ -794,7 +875,89 @@ function ManageCardsSheet({ cards, onSave, onClose }) {
 }
 
 // نافذة تعديل / إضافة بند
-function ItemSheet({ item, defaults, onSave, onDelete, onClose }) {
+// حذف بند له عمليات: لا تختفي عملياته دون معالجة صريحة
+function DeleteItemPanel({ item, txCount, others, onOp, onCancel }) {
+  const [mode, setMode] = useState('move');
+  const [target, setTarget] = useState('');
+  const [sure, setSure] = useState(false);
+  const [err, setErr] = useState('');
+  const go = () => {
+    if (mode === 'move' && !target) return setErr('اختر البند الذي تنتقل إليه العمليات.');
+    if (mode === 'purge' && !sure) return setErr('أكّد حذف العمليات أولاً.');
+    const r = onOp({ type: 'delete', mode, target });
+    if (r && !r.ok) setErr(r.note);
+  };
+  const opt = (k, title, sub) => (
+    <label className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 text-[13px] ${mode === k ? (k === 'purge' ? 'border-bad bg-bad/5' : 'border-accent bg-accent/5') : 'border-line'}`}>
+      <input type="radio" name="del-mode" value={k} checked={mode === k} onChange={() => { setMode(k); setErr(''); }} className="mt-0.5 h-4 w-4 shrink-0 accent-[rgb(var(--accent))]" />
+      <span><b>{title}</b><span className="block text-xs text-muted">{sub}</span></span>
+    </label>
+  );
+  return (
+    <div id="delete-item-panel" className="flex flex-col gap-2 rounded-2xl border border-bad/30 bg-bad/5 p-3">
+      <p className="text-sm font-extrabold">لـ«{item.name}» <span className="num">{txCount}</span> عملية مسجلة. ماذا تريد أن يحدث لها؟</p>
+      {opt('move', 'نقلها إلى بند آخر ثم حذف البند', 'تنتقل العمليات نفسها (بمعرّفاتها وتواريخها)، فلا يتغير صافي المصروفات.')}
+      {mode === 'move' && (
+        <select id="del-target" value={target} onChange={(e) => { setTarget(e.target.value); setErr(''); }} className="input" aria-label="البند الهدف">
+          <option value="">اختر البند…</option>
+          {others.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
+      )}
+      {opt('archive', 'أرشفة البند', 'يختفي من القوائم، وتبقى عملياته محسوبة وظاهرة في السجل وفي «فحص سلامة البيانات».')}
+      {opt('purge', 'حذف البند وعملياته نهائياً', 'يُنقص صافي المصروفات بمجموع هذه العمليات. تُؤخذ نسخة تلقائية قبل الحذف.')}
+      {mode === 'purge' && (
+        <label className="flex items-center gap-2 text-[13px] font-bold text-bad">
+          <input id="del-sure" type="checkbox" checked={sure} onChange={(e) => { setSure(e.target.checked); setErr(''); }} className="h-4 w-4 accent-[rgb(var(--bad))]" />
+          أؤكد حذف <span className="num">{txCount}</span> عملية مالية نهائياً
+        </label>
+      )}
+      {err && <p className="text-sm font-bold text-bad" role="alert">{err}</p>}
+      <div className="grid grid-cols-2 gap-2">
+        <button type="button" onClick={go} className={`h-11 rounded-xl font-bold text-white ${mode === 'purge' ? 'bg-bad' : 'bg-accent'}`}>تنفيذ</button>
+        <button type="button" onClick={onCancel} className="h-11 rounded-xl bg-surface2 font-bold text-muted">إلغاء</button>
+      </div>
+    </div>
+  );
+}
+
+// دمج البند في آخر، ونقل جزء من مخصصه (إجمالي المخصصات لا يتغير)
+function ItemTools({ item, others, onOp, err, setErr }) {
+  const [mt, setMt] = useState('');
+  const [bt, setBt] = useState('');
+  const [amt, setAmt] = useState('');
+  return (
+    <div className="flex flex-col gap-3 border-t border-line p-3">
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor="merge-target" className="text-xs font-bold text-muted">دمج «{item.name}» في:</label>
+        <div className="flex gap-2">
+          <select id="merge-target" value={mt} onChange={(e) => { setMt(e.target.value); setErr(''); }} className="input min-w-0 flex-1">
+            <option value="">اختر البند…</option>
+            {others.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+          <button type="button" onClick={() => (mt ? onOp({ type: 'merge', target: mt }) : setErr('اختر البند الهدف.'))} className="h-12 shrink-0 rounded-2xl bg-accent px-4 text-sm font-bold text-white">دمج</button>
+        </div>
+        <p className="text-[11px] text-muted">تنتقل العمليات ومخصص هذا البند إلى البند الهدف، ثم يُحذف هذا البند.</p>
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor="budget-target" className="text-xs font-bold text-muted">نقل جزء من المخصص ({fmtShort(item.budget)} ر.ع) إلى:</label>
+        <select id="budget-target" value={bt} onChange={(e) => { setBt(e.target.value); setErr(''); }} className="input">
+          <option value="">اختر البند…</option>
+          {others.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
+        <div className="flex gap-2">
+          <input id="budget-amount" type="number" inputMode="decimal" step="0.001" min="0" value={amt} onChange={(e) => { setAmt(e.target.value); setErr(''); }} placeholder="المبلغ" className="input num min-w-0 flex-1" />
+          <button type="button" onClick={() => (bt ? onOp({ type: 'budget', target: bt, amount: parseFloat(amt) }) : setErr('اختر البند الهدف.'))} className="h-12 shrink-0 rounded-2xl border border-accent/40 px-4 text-sm font-bold text-accent">نقل المخصص</button>
+        </div>
+      </div>
+      {err && <p className="text-sm font-bold text-bad" role="alert">{err}</p>}
+    </div>
+  );
+}
+
+function ItemSheet({ item, defaults, onSave, onDelete, onClose, startDelete = false, txCount = 0, others = [], onItemOp }) {
+  const [delPanel, setDelPanel] = useState(startDelete && txCount > 0);
+  const [tools, setTools] = useState(false);
+  const [opErr, setOpErr] = useState('');
   const [name, setName] = useState(item?.name || '');
   const [budget, setBudget] = useState(item ? String(item.budget) : '');
   const [group, setGroup] = useState(item?.group || defaults?.group || 'daily');
@@ -825,13 +988,14 @@ function ItemSheet({ item, defaults, onSave, onDelete, onClose }) {
         <div className="flex items-center gap-2">
           <h2 id="item-title" className="flex-1 text-xl font-extrabold">{item ? 'تعديل البند' : 'بند جديد'}</h2>
           {item && (
-            <button type="button" onClick={() => (confirm ? onDelete(item) : setConfirm(true))} aria-label="حذف البند"
-              className={`flex h-10 items-center gap-1 rounded-full px-3 text-sm font-bold transition ${confirm ? 'bg-bad text-white' : 'bg-bad/10 text-bad'}`}>
-              <Trash2 size={17} />{confirm ? (item.spent > 0 ? 'له عمليات: أرشفة؟' : 'تأكيد حذف البند؟') : ''}
+            <button type="button" onClick={() => (txCount > 0 ? setDelPanel(!delPanel) : confirm ? onDelete(item) : setConfirm(true))} aria-label="حذف البند"
+              className={`flex h-10 items-center gap-1 rounded-full px-3 text-sm font-bold transition ${confirm || delPanel ? 'bg-bad text-white' : 'bg-bad/10 text-bad'}`}>
+              <Trash2 size={17} />{confirm ? 'تأكيد حذف البند؟' : ''}
             </button>
           )}
           <button type="button" onClick={onClose} aria-label="إغلاق" className="grid h-10 w-10 place-items-center rounded-full bg-surface2 text-muted"><X size={20} /></button>
         </div>
+        {item && delPanel && txCount > 0 && <DeleteItemPanel item={item} txCount={txCount} others={others} onOp={onItemOp} onCancel={() => setDelPanel(false)} />}
         <div className="flex flex-col gap-1.5">
           <label htmlFor="i-name" className="text-sm font-bold text-muted">اسم البند</label>
           <input id="i-name" value={name} onChange={(e) => { setName(e.target.value); setErr(''); }} className="input" placeholder="مثال: هدايا" />
@@ -881,6 +1045,14 @@ function ItemSheet({ item, defaults, onSave, onDelete, onClose }) {
           </select>
         </div>
         {item && item.spent > 0 && <p className="text-xs text-muted">العمليات المسجلة سابقاً تبقى في السجل على البطاقة التي دُفعت منها.</p>}
+        {item && onItemOp && (
+          <div className="rounded-2xl border border-line">
+            <button type="button" onClick={() => setTools(!tools)} aria-expanded={tools} className="flex h-11 w-full items-center justify-between px-3 text-sm font-bold text-accent">
+              دمج البند أو نقل جزء من مخصصه<ChevronDown size={16} className={tools ? 'rotate-180' : ''} />
+            </button>
+            {tools && <ItemTools item={item} others={others} onOp={(op) => { const r = onItemOp(op); if (r && !r.ok) setOpErr(r.note); return r; }} err={opErr} setErr={setOpErr} />}
+          </div>
+        )}
         {err && <p className="text-sm font-bold text-bad" role="alert">{err}</p>}
         <button type="submit" className="flex h-13 min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-accent text-lg font-extrabold text-white"><Check size={21} strokeWidth={2.8} />{item ? 'حفظ التعديلات' : 'إضافة البند'}</button>
       </form>
@@ -1034,6 +1206,7 @@ function LogTab({ data, act, notify, onReport }) {
   const [grp, setGrp] = useState('all');
   const [acc, setAcc] = useState('all');
   const [resetAsk, setResetAsk] = useState(false);
+  const [editing, setEditing] = useState(null);
 
   const list = data.history.filter((t) => {
     const c = data.catMap[t.catId];
@@ -1088,7 +1261,7 @@ function LogTab({ data, act, notify, onReport }) {
           <h3 className="px-1 text-xs font-extrabold text-muted">{dayHeading(d.date)}</h3>
           <Card>
             <ul className="divide-y divide-line">
-              {d.items.map((t) => <TxRow key={t.id} t={t} c={data.catMap[t.catId]} cardName={data.meta.cardName} onDelete={() => { act.delTx(t.id); notify('حُذفت العملية وأُعيد المبلغ للبند'); }} />)}
+              {d.items.map((t) => <TxRow key={t.id} t={t} c={data.catMap[t.catId]} cardName={data.meta.cardName} onEdit={() => setEditing(t)} onDelete={() => { act.delTx(t.id); notify('حُذفت العملية وأُعيد المبلغ للبند'); }} />)}
             </ul>
           </Card>
         </section>
@@ -1113,11 +1286,21 @@ function LogTab({ data, act, notify, onReport }) {
       ) : (
         <button onClick={() => setResetAsk(true)} className="mt-2 flex h-11 items-center justify-center gap-2 rounded-2xl border border-bad/25 text-sm font-bold text-bad"><RotateCcw size={16} />مسح الكل</button>
       )}
+      {editing && (
+        <EntrySheet cats={data.allCats.filter((c) => !c.archived || c.id === editing.catId)} edit={editing} onClose={() => setEditing(null)}
+          onSave={(patch, name) => {
+            const moved = patch.catId && patch.catId !== editing.catId;
+            const r = act.editTx(editing.id, patch, moved ? `نقل عملية ${fmtShort(editing.amount)} ر.ع من «${data.catMap[editing.catId]?.name || 'بند محذوف'}» إلى «${name}»` : `تعديل عملية ${fmtShort(editing.amount)} ر.ع (${name})`);
+            if (!r.ok) return r.note;
+            setEditing(null); notify(moved ? `نُقلت العملية إلى «${name}» دون تكرار` : 'حُفظ تعديل العملية');
+            return null;
+          }} />
+      )}
     </div>
   );
 }
 
-function TxRow({ t, c, cardName, onDelete }) {
+function TxRow({ t, c, cardName, onDelete, onEdit }) {
   const type = txType(t);
   const [confirm, setConfirm] = useState(false);
   useEffect(() => { if (!confirm) return; const x = setTimeout(() => setConfirm(false), 3000); return () => clearTimeout(x); }, [confirm]);
@@ -1128,12 +1311,14 @@ function TxRow({ t, c, cardName, onDelete }) {
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
           <span className="truncate font-bold">{type === 'transfer' ? `تحويل: ${cardName(t.account)} ← ${cardName(t.to)}` : c?.name || 'بند محذوف'}</span>
+          {c?.archived && <span className="shrink-0 rounded-md bg-surface2 px-1.5 text-[10px] font-bold text-muted">مؤرشف</span>}
           {type !== 'transfer' && <AccTag id={t.account} />}
         </div>
         {type !== 'expense' && <p className="tx-type text-[11px] font-bold text-accent">{TX_TYPES[type]}{type === 'transfer' ? ' · لا يؤثر على الرصيد' : ' · يعود للرصيد'}</p>}
         {t.note && <p className="truncate text-xs text-muted">{t.note}</p>}
       </div>
       <span className={`text-[15px] font-extrabold ${type === 'withdrawal' || type === 'refund' ? 'text-good' : type === 'transfer' ? 'text-muted' : ''}`}><Money v={t.amount} sign={type === 'expense' ? '-' : type === 'transfer' ? '' : '+'} /></span>
+      {onEdit && !confirm && <button onClick={onEdit} aria-label="تعديل العملية" className="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-muted hover:bg-accent/10 hover:text-accent"><Pencil size={15} /></button>}
       {confirm
         ? <button onClick={onDelete} className="h-9 shrink-0 rounded-xl bg-bad px-2.5 text-xs font-bold text-white">تأكيد</button>
         : <button onClick={() => setConfirm(true)} aria-label="حذف العملية" className="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-muted hover:bg-bad/10 hover:text-bad"><Trash2 size={16} /></button>}
@@ -1142,15 +1327,15 @@ function TxRow({ t, c, cardName, onDelete }) {
 }
 
 // ================= نافذة التسجيل =================
-function EntrySheet({ cats, initial, onSave, onClose }) {
-  const [type, setType] = useState('expense');
-  const [catId, setCatId] = useState(initial || '');
+function EntrySheet({ cats, initial, onSave, onClose, edit = null }) {
+  const [type, setType] = useState(edit ? txType(edit) : 'expense');
+  const [catId, setCatId] = useState(edit ? edit.catId || '' : initial || '');
   const { cards } = useMeta();
-  const [from, setFrom] = useState(cards[0]?.id || '');
-  const [to, setTo] = useState(cards[1]?.id || '');
-  const [amount, setAmount] = useState('');
-  const [date, setDate] = useState(todayISO());
-  const [note, setNote] = useState('');
+  const [from, setFrom] = useState(edit?.type === 'transfer' ? edit.account : cards[0]?.id || '');
+  const [to, setTo] = useState(edit?.type === 'transfer' ? edit.to : cards[1]?.id || '');
+  const [amount, setAmount] = useState(edit ? String(edit.amount) : '');
+  const [date, setDate] = useState(edit ? edit.date : todayISO());
+  const [note, setNote] = useState(edit?.note || '');
   const [err, setErr] = useState('');
   const cat = cats.find((c) => c.id === catId);
   const { sections } = useMeta();
@@ -1158,7 +1343,7 @@ function EntrySheet({ cats, initial, onSave, onClose }) {
 
   const a = parseFloat(amount);
   const back = type === 'withdrawal' || type === 'refund';
-  const after = cat && type !== 'transfer' && !isNaN(a) && a > 0 ? round3(cat.remaining + (back ? a : -a)) : null;
+  const after = !edit && cat && type !== 'transfer' && !isNaN(a) && a > 0 ? round3(cat.remaining + (back ? a : -a)) : null;
   // السحب يكون من بند ادخار أو صندوق طوارئ فقط
   const options = type === 'withdrawal' ? cats.filter((c) => itemFund(c) !== 'expense') : cats;
   const submit = (e) => {
@@ -1167,10 +1352,12 @@ function EntrySheet({ cats, initial, onSave, onClose }) {
     if (!date) return setErr('اختر التاريخ.');
     if (type === 'transfer') {
       if (!from || !to || from === to) return setErr('اختر حسابين مختلفين للتحويل.');
-      return onSave({ type, catId: null, account: from, to, amount: round3(a), date, note: note.trim() }, 'تحويل داخلي');
+      const e1 = onSave({ type, catId: null, account: from, to, amount: round3(a), date, note: note.trim() }, 'تحويل داخلي');
+      return typeof e1 === 'string' ? setErr(e1) : undefined;
     }
     if (!cat || (type === 'withdrawal' && itemFund(cat) === 'expense')) return setErr(type === 'withdrawal' ? 'اختر بند ادخار أو صندوق طوارئ.' : 'اختر البند.');
-    onSave({ ...(type === 'expense' ? {} : { type }), catId: cat.id, account: cat.account, amount: round3(a), date, note: note.trim() }, cat.name);
+    const e2 = onSave({ ...(type === 'expense' ? (edit ? { type: undefined } : {}) : { type }), catId: cat.id, account: cat.account, amount: round3(a), date, note: note.trim() }, cat.name);
+    if (typeof e2 === 'string') setErr(e2);
   };
 
   return (
@@ -1180,7 +1367,7 @@ function EntrySheet({ cats, initial, onSave, onClose }) {
         style={{ paddingBottom: 'calc(18px + env(safe-area-inset-bottom, 0px))' }}>
         <span className="mx-auto h-1.5 w-10 rounded-full bg-line" aria-hidden="true" />
         <div className="flex items-center justify-between">
-          <h2 id="sheet-title" className="text-xl font-extrabold">تسجيل مصروف</h2>
+          <h2 id="sheet-title" className="text-xl font-extrabold">{edit ? 'تعديل العملية' : 'تسجيل مصروف'}</h2>
           <button type="button" onClick={onClose} aria-label="إغلاق" className="grid h-10 w-10 place-items-center rounded-full bg-surface2 text-muted"><X size={20} /></button>
         </div>
         <div className="flex flex-col gap-1.5">
@@ -1222,7 +1409,7 @@ function EntrySheet({ cats, initial, onSave, onClose }) {
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
               <AccTag id={cat.account} />
               <span>المتبقي الآن <b className={`num ${cat.remaining < 0 ? 'text-bad' : 'text-good'}`}>{fmtShort(cat.remaining)}</b> ر.ع</span>
-              {after != null && <span>← بعد الحفظ <b className={`num ${after < 0 ? 'text-bad' : 'text-ink'}`}>{after < 0 ? `عجز ${fmtShort(-after)}` : fmtShort(after)}</b></span>}
+              {after != null && <span>← بعد الحفظ <b className={`num ${after < 0 ? 'text-bad' : 'text-ink'}`}>{after < 0 ? `تجاوز ${fmtShort(-after)}` : fmtShort(after)}</b></span>}
             </div>
           )}
         </div>
@@ -1237,9 +1424,10 @@ function EntrySheet({ cats, initial, onSave, onClose }) {
           <input id="f-note" value={note} onChange={(e) => setNote(e.target.value)} placeholder="مثال: محطة شل" className="input" maxLength={80} />
         </div>
 
+        {edit && <p className="tx-meta text-[11px] text-muted">أُدخلت في <span className="num">{edit.created ? new Date(edit.created).toLocaleString('ar-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' }) : 'غير معروف'}</span>{edit.edited ? <> · آخر تعديل <span className="num">{new Date(edit.edited).toLocaleString('ar-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' })}</span></> : ''}. تغيير البند ينقل العملية نفسها دون إنشاء نسخة.</p>}
         {err && <p className="text-sm font-bold text-bad" role="alert">{err}</p>}
         <button type="submit" className="flex h-14 items-center justify-center gap-2 rounded-2xl bg-accent text-lg font-extrabold text-white active:scale-[0.99]">
-          <Check size={22} strokeWidth={2.8} />{type === 'transfer' ? 'حفظ التحويل' : type === 'expense' ? 'حفظ وخصم المبلغ' : 'حفظ وإعادة المبلغ'}
+          <Check size={22} strokeWidth={2.8} />{edit ? 'حفظ التعديل' : type === 'transfer' ? 'حفظ التحويل' : type === 'expense' ? 'حفظ وخصم المبلغ' : 'حفظ وإعادة المبلغ'}
         </button>
       </form>
     </div>

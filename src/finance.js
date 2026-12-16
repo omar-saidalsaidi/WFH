@@ -160,10 +160,15 @@ export function monthSummary(month, today, opts = {}) {
   const afterAllocations = (availableB - plannedB) / 1000; // (3) المتبقي بعد المخصصات = المتاح − إجمالي المخصصات
   const balance = (availableB - paidB) / 1000; // (4) الرصيد الفعلي المتاح للصرف = المتاح − صافي الخارج
   const allocRemaining = (plannedB - linkedB) / 1000; // (5) المتبقي من المخصصات = المخصصات − المدفوعات المرتبطة بها
-  const unpaid = sum(items, (i) => Math.max(0, i.planned - i.paid)); // التزامات ومخصصات لم تُدفع بعد
+  const unpaid = items.reduce((a, i) => a + Math.max(0, B(i.planned) - B(i.paid)), 0) / 1000; // ما لم يُصرف بعد من مخصصات البنود
+  const overspend = items.reduce((a, i) => a + Math.max(0, B(i.paid) - B(i.planned)), 0) / 1000; // مجموع تجاوزات البنود لمخصصاتها
   const paceOver = sum(items, (i) => i.paceOver);
   const toSpend = sum(items, (i) => i.toSpend);
-  const forecast = r3(balance - toSpend); // الرصيد المتوقع نهاية الشهر
+  // المتوقع نهاية الدورة إن صُرفت بقية المخصصات = الرصيد الفعلي الحالي − ما لم يُصرف بعد من مخصص كل بند.
+  // المدفوع محسوب مرة واحدة داخل الرصيد؛ البند المتجاوز لا يُضاف له شيء (لا يُطرح تجاوزه مرة ثانية). الدورة المنتهية = رصيدها.
+  const forecast = isPast ? balance : (B(balance) - B(unpaid)) / 1000;
+  // تقدير منفصل: إن استمرت وتيرة الصرف اليومية الحالية على البنود التشغيلية فوق مخصصاتها
+  const paceForecast = isPast ? balance : (B(forecast) - B(paceOver)) / 1000;
   const saving = savingB / 1000;
   const emergency = emergencyB / 1000;
   const held = heldB / 1000; // إجمالي المدخر والمحتجز
@@ -173,7 +178,7 @@ export function monthSummary(month, today, opts = {}) {
   return {
     items, salary: month.salary, extraIncome, totalIncome, incomes, carryIn, available, borrowed: borrowedB / 1000, planned, paid, orphanPaid,
     balance, afterAllocations, allocRemaining, linkedPaid: linkedB / 1000,
-    rem: remainingInfo(planned, paid), plannedBalance: afterAllocations, unpaid, paceOver, toSpend, forecast,
+    rem: remainingInfo(planned, paid), plannedBalance: afterAllocations, unpaid, overspend, paceOver, toSpend, forecast, paceForecast,
     saving, emergency, held, consumption, saved: saving,
     fundPlanned: fundPlannedB / 1000,
     savingRate: incomeB > 0 ? heldB / incomeB : null, // نسبة الادخار الشاملة من الدخل
@@ -198,6 +203,9 @@ export function checkSummary(s) {
     ['صافي الخارج = المرتبط + البنود المحذوفة', B(s.paid) === B(s.linkedPaid) + B(s.orphanPaid)],
     ['صافي الخارج = الاستهلاك + الادخار + الطوارئ', B(s.paid) === B(s.consumption) + B(s.saving) + B(s.emergency)],
     ['مجموع البنود = المرتبط', s.items.reduce((a, i) => a + B(i.paid), 0) === B(s.linkedPaid)],
+    ['مجموع مخصصات البنود = إجمالي المخصصات', s.items.reduce((a, i) => a + B(i.planned), 0) === B(s.planned)],
+    ['المتبقي من المخصصات = غير المصروف − التجاوزات', s.unpaid == null || B(s.allocRemaining) === B(s.unpaid) - B(s.overspend)],
+    ['المتوقع = الرصيد − غير المصروف من المخصصات', s.unpaid == null || B(s.forecast) === (s.isPast ? B(s.balance) : B(s.balance) - B(s.unpaid))],
   ];
   return rules.filter(([, ok]) => !ok).map(([name]) => name);
 }

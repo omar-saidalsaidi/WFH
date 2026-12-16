@@ -86,7 +86,8 @@ export function MonthReport({ data, store, includeAnalysis }) {
         ['المتبقي بعد المخصصات', s.afterAllocations, s.afterAllocations < 0 ? 'bad' : 'good'],
         ['صافي المتبقي من المخصصات', s.allocRemaining, s.allocRemaining < 0 ? 'bad' : ''],
         ['نسبة تغطية المخصصات', s.coverage == null ? '—' : pct2(s.coverage), s.coverage != null && s.coverage < 1 ? 'bad' : ''],
-        [s.isPast ? 'رصيد نهاية الشهر' : 'المتوقع نهاية الدورة إن صُرفت بقية المخصصات', s.forecast, s.forecast < 0 ? 'bad' : ''],
+        [s.isPast ? 'رصيد نهاية الدورة' : 'المتوقع نهاية الدورة إن صُرفت بقية المخصصات', s.forecast, s.forecast < 0 ? 'bad' : ''],
+        ...(!s.isPast && s.paceOver > 0 ? [['المتوقع حسب وتيرة الصرف الحالية', s.paceForecast, s.paceForecast < 0 ? 'bad' : '']] : []),
       ]} />
       <h2 className="mt-4 mb-2 text-sm font-extrabold">الادخار والمبالغ المحتجزة</h2>
       <Tiles items={[
@@ -97,7 +98,9 @@ export function MonthReport({ data, store, includeAnalysis }) {
         ['المصروفات الفعلية باستثناء الادخار والطوارئ', s.consumption],
       ]} />
       {s.cycle && <p className="mt-2 text-[11px] text-muted">دورة الراتب: <span className="num">{dateLabel(s.cycle.start)}</span> – <span className="num">{dateLabel(s.cycle.end)}</span></p>}
-      {s.paid > s.available && <p className="mt-2 rounded-xl bg-bad/10 px-3 py-2 text-sm font-bold text-bad">عجز: تجاوز المصروف الفعلي إجمالي الدخل بـ <span className="num">{fmtShort(s.paid - s.available)}</span> ر.ع</p>}
+      {s.paid > s.available && <p className="mt-2 rounded-xl bg-bad/10 px-3 py-2 text-sm font-bold text-bad">عجز نقدي: صافي المصروفات تجاوز الأموال المتاحة بـ <span className="num">{fmtShort(s.paid - s.available)}</span> ر.ع</p>}
+      {s.overAllocated && <p className="mt-2 rounded-xl bg-warn/10 px-3 py-2 text-sm font-bold text-warn">عجز في الميزانية المخططة: إجمالي المخصصات يزيد على الأموال المتاحة بـ <span className="num">{fmtShort(-s.afterAllocations)}</span> ر.ع</p>}
+      {s.overspend > 0 && <p className="mt-2 text-xs text-muted">تجاوزات البنود لمخصصاتها (مجموع): <span className="num">{fmtShort(s.overspend)}</span> ر.ع — مستقلة عن العجز النقدي.</p>}
 
       <h2 className="mt-5 mb-2 text-sm font-extrabold">الدخل الإضافي والسلف (<span className="num">{s.incomes.length}</span>)</h2>
       <div className="overflow-x-auto">

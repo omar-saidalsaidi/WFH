@@ -65,8 +65,10 @@ export function Bar({ spent, budget, h = 'h-1.5' }) {
     </div>
   );
 }
-export function Card({ children, className = '', style }) {
-  return <div className={`rounded-2xl border border-line bg-surface ${className}`} style={style}>{children}</div>;
+export function Card({ children, className = '', style, id }) {
+  return <div id={id} className={`rounded-2xl border border-line bg-surface ${className}`} style={style}>{children}</div>;
+
+
 }
 
 export function useModal(onClose) {
