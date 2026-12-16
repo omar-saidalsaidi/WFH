@@ -4,17 +4,18 @@ import React, { useMemo, useState } from 'react';
 import { CircleCheck, TriangleAlert, Undo2 } from 'lucide-react';
 import { Card } from './ui.jsx';
 import { fmt3, dateLabel, todayISO } from './data.js';
-import { monthSummary, cycleOpts, checkSummary, pct2, txType, TX_TYPES } from './finance.js';
-import { monthHealth } from './ledger.js';
+import { monthSummary, cycleOpts, checkSummary, pct2, txType, TX_TYPES, toBaisa, isLoan } from './finance.js';
+import { monthHealth, resolveReentry } from './ledger.js';
 import { cycleRange } from './schedule.js';
-import { loadAudit } from './audit.js';
+import { loadAudit, loadReviewed, addReviewed } from './audit.js';
 import { runAudit } from './integrity.js';
 
 const when = (ms) => (ms ? new Date(ms).toLocaleString('ar-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' }) : 'غير معروف');
 
 export function DataHealth({ store, month, act, notify }) {
   const s = useMemo(() => monthSummary(month, todayISO(), cycleOpts(store, month, todayISO())), [month, store]);
-  const h = useMemo(() => monthHealth(month, store.settings), [month, store.settings]);
+  const [reviewed, setReviewed] = useState(loadReviewed);
+  const h = useMemo(() => monthHealth(month, store.settings, reviewed), [month, store.settings, reviewed]);
   const bad = checkSummary(s);
   const [audit, setAudit] = useState(loadAudit);
   const names = Object.fromEntries(month.categories.map((c) => [c.id, c.name]));
@@ -23,7 +24,7 @@ export function DataHealth({ store, month, act, notify }) {
   const [askDel, setAskDel] = useState(null);
   // كل الدورات والروابط (يُحسب عند فتح هذه الأداة فقط)
   const [runN, setRunN] = useState(0);
-  const all = useMemo(() => runAudit(store, todayISO()), [store, runN]);
+  const all = useMemo(() => runAudit(store, todayISO(), reviewed), [store, runN, reviewed]);
   const [relink, setRelink] = useState({});
   const doRelink = (l) => {
     const to = relink[l.kind + l.ownerId];
@@ -57,7 +58,7 @@ export function DataHealth({ store, month, act, notify }) {
     if (!r.ok) return notify(r.note);
     setAudit(loadAudit()); notify(`تم التراجع: ${e.label}`);
   };
-  const issues = h.orphans.length + h.archived.length + h.outside.length + h.similar.length + bad.length;
+  const issues = h.reentries.length + h.orphans.length + h.archived.length + h.outside.length + h.similar.length + bad.length;
 
   return (
     <>
@@ -67,6 +68,11 @@ export function DataHealth({ store, month, act, notify }) {
         {bad.length ? <TriangleAlert size={18} /> : <CircleCheck size={18} />}
         {bad.length ? `عدم تطابق في: ${bad.join('، ')}` : `كل المعادلات متطابقة (${issues ? `${issues} ملاحظة للمراجعة أدناه` : 'لا ملاحظات'})`}
       </Card>
+
+      <Reentries month={month} store={store} pairs={h.reentries} balance={s.balance} act={act} notify={notify}
+        onDone={() => setAudit(loadAudit())} onDismiss={(k) => { setReviewed(addReviewed(k)); notify('سُجّلتا كعمليتين مستقلتين ولن تُعرضا مجدداً'); }} />
+
+      <Reconcile month={month} s={s} />
 
       <Card className="flex flex-col gap-2 p-4" id="health-all">
         <div className="flex items-center gap-2">
@@ -196,5 +202,120 @@ export function DataHealth({ store, month, act, notify }) {
         ))}
       </Card>
     </>
+  );
+}
+
+// ---------- عمليات محسوبة مرتين بعد إعادة التصنيف ----------
+// لكل زوج: العمليتان بمعرّفيهما وتواريخ إدخالهما ونقلهما، وأثر التصحيح على الرصيد (محسوب بالمحرك نفسه)،
+// واختيار العملية التي تبقى، ثم تأكيد صريح. تُؤخذ نسخة احتياطية كاملة قبل التصحيح، ويمكن التراجع من سجل التعديلات.
+function Reentries({ month, store, pairs, balance, act, notify, onDone, onDismiss }) {
+  const [keep, setKeep] = useState({});
+  const [ask, setAsk] = useState(null);
+  const nameOf = (id) => { const c = month.categories.find((x) => x.id === id); return c ? `${c.name}${c.archived ? ' (مؤرشف)' : ''}` : 'بند محذوف'; };
+  const plain = (id) => month.categories.find((x) => x.id === id)?.name || 'بند محذوف';
+  if (!pairs.length) return null;
+  const row = (t, tag) => (
+    <div className="rounded-lg bg-surface2 px-2.5 py-1.5" data-tx={t.id}>
+      <p><b>{tag}</b> · <span className="num">{dateLabel(t.date)}</span> · «{nameOf(t.catId)}» · <b className="num">{fmt3(t.amount)}</b> ر.ع{t.note ? ` · ${t.note}` : ''}</p>
+      <p className="text-[10px] text-muted">المعرّف <span className="num" dir="ltr">{t.id}</span> · أُدخلت: {when(t.created)}{t.edited ? ` · عُدّلت: ${when(t.edited)}` : ''}{t.movedFrom || t.reclassFrom ? ` · نُقلت من «${plain(t.movedFrom || t.reclassFrom)}»${t.movedAt ? ` في ${when(t.movedAt)}` : ''}` : ''}</p>
+    </div>
+  );
+  return (
+    <Card className="flex flex-col gap-2 border-bad/40 p-4" id="health-reentry">
+      <p className="font-extrabold text-bad">عمليات محسوبة مرتين بعد إعادة التصنيف <span className="num">({pairs.length})</span></p>
+      <p className="text-xs text-muted">مصروف سُجّل على بند ثم أُعيد تسجيله على بند آخر، وبقيت العملية الأصلية محسوبة لأن بندها مؤرشف أو محذوف. اختر العملية التي تبقى؛ لا يُحذف شيء قبل تأكيدك، وتُؤخذ نسخة احتياطية كاملة قبل التصحيح.</p>
+      {pairs.map((p) => {
+        const k = keep[p.key] || 'orig';
+        const after = resolveReentry(month, p.orig.id, p.re.id, k);
+        const nb = after.ok ? monthSummary(after.month, todayISO(), cycleOpts(store, after.month, todayISO())).balance : null;
+        const drop = k === 'orig' ? p.re : p.orig;
+        return (
+          <div key={p.key} data-pair={p.key} data-kind={p.kind} className="flex flex-col gap-1.5 rounded-xl border border-line p-2.5 text-[12px]">
+            {row(p.orig, 'الأصلية')}
+            {row(p.re, p.kind === 'moved' ? 'المسجلة قبل النقل' : 'المُعاد تسجيلها')}
+            <div className="flex flex-col gap-1">
+              {[['orig', `إبقاء الأصلية (${dateLabel(p.orig.date)}) على «${plain(p.re.catId)}» وحذف الأخرى`], ['re', `إبقاء المسجلة بتاريخ ${dateLabel(p.re.date)} وحذف الأصلية`]].map(([v, l]) => (
+                <label key={v} className="flex items-center gap-2"><input type="radio" name={`keep-${p.key}`} value={v} checked={k === v} onChange={() => { setKeep({ ...keep, [p.key]: v }); setAsk(null); }} className="h-4 w-4 accent-[rgb(var(--accent))]" />{l}</label>
+              ))}
+            </div>
+            {nb != null && <p className="reentry-effect rounded-lg bg-good/10 px-2.5 py-1.5 font-bold text-good">بعد التصحيح: الرصيد الفعلي من <span className="num" dir="ltr">{fmt3(balance)}</span> إلى <span className="num" dir="ltr">{fmt3(nb)}</span> ر.ع</p>}
+            {!after.ok && <p className="font-bold text-bad">{after.note}</p>}
+            {ask === p.key ? (
+              <div className="flex flex-col gap-1.5 rounded-lg border border-bad/40 bg-bad/5 p-2">
+                <p className="font-bold text-bad">سيُحذف: <span className="num">{dateLabel(drop.date)}</span> · «{plain(drop.catId)}» · <span className="num">{fmt3(drop.amount)}</span> ر.ع (المعرّف <span className="num" dir="ltr">{drop.id}</span>)</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" className="reentry-confirm h-10 rounded-lg bg-bad text-[12px] font-bold text-white" onClick={() => {
+                    const r = act.resolveReentry(p.orig.id, p.re.id, k, `تصحيح عملية محسوبة مرتين: ${fmt3(drop.amount)} ر.ع («${plain(drop.catId)}» ${drop.date})`);
+                    setAsk(null); onDone();
+                    notify(r.ok ? 'صُحّحت: بقيت عملية واحدة (يمكن التراجع من سجل التعديلات)' : r.note);
+                  }}>تأكيد التصحيح</button>
+                  <button type="button" onClick={() => setAsk(null)} className="h-10 rounded-lg bg-surface2 text-[12px] font-bold text-muted">إلغاء</button>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" disabled={!after.ok} onClick={() => setAsk(p.key)} className="reentry-fix h-10 rounded-lg bg-accent text-[12px] font-bold text-white disabled:opacity-40">مراجعة التصحيح</button>
+                <button type="button" onClick={() => onDismiss(p.key)} className="reentry-dismiss h-10 rounded-lg border border-line text-[12px] font-bold text-muted">ليستا تكراراً</button>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </Card>
+  );
+}
+
+// ---------- مطابقة الرصيد مع حسابك الشخصي ----------
+// يُظهر مكوّنات الرصيد، والفرق عن الرصيد الذي تتوقعه، والعمليات أو الإيرادات التي يساوي مبلغها الفرق (منفردة أو كل اثنتين معاً).
+// للقراءة فقط: لا يضيف تسوية ولا يغيّر أي مبلغ.
+function Reconcile({ month, s }) {
+  const [mine, setMine] = useState('');
+  const v = parseFloat(mine);
+  const has = mine.trim() !== '' && !isNaN(v);
+  const diff = has ? toBaisa(s.balance) - toBaisa(v) : 0;
+  const names = Object.fromEntries(month.categories.map((c) => [c.id, c.name]));
+  const entries = useMemo(() => [
+    ...month.transactions.filter((t) => txType(t) !== 'transfer').map((t) => ({ id: t.id, b: toBaisa(t.amount), label: `${TX_TYPES[txType(t)]} · ${dateLabel(t.date)} · «${names[t.catId] || 'بند محذوف'}»${t.note ? ` · ${t.note}` : ''}` })),
+    ...(month.incomes || []).map((i) => ({ id: i.id, b: toBaisa(i.amount), label: `${isLoan(i) ? 'سلفة' : 'دخل'} · ${dateLabel(i.date)} · ${i.name}` })),
+    ...(month.carryIn ? [{ id: 'carry', b: Math.abs(toBaisa(month.carryIn)), label: 'الرصيد المرحّل' }] : []),
+  ], [month]);
+  const matches = useMemo(() => {
+    if (!has || diff === 0) return { one: [], two: [] };
+    const d = Math.abs(diff);
+    const one = entries.filter((e) => e.b === d);
+    const two = [];
+    for (let i = 0; i < entries.length && two.length < 8; i++) for (let j = i + 1; j < entries.length && two.length < 8; j++) {
+      if (entries[i].b + entries[j].b === d || Math.abs(entries[i].b - entries[j].b) === d) two.push([entries[i], entries[j], entries[i].b + entries[j].b === d ? '+' : '−']);
+    }
+    return { one, two };
+  }, [entries, diff, has]);
+  return (
+    <Card className="flex flex-col gap-2 p-4" id="health-reconcile">
+      <p className="font-extrabold">مطابقة الرصيد مع حسابك</p>
+      <dl className="num grid grid-cols-2 gap-x-3 gap-y-0.5 text-[12px]">
+        <dt className="text-muted">إجمالي الدخل</dt><dd dir="ltr" className="text-left">{fmt3(s.totalIncome)}</dd>
+        <dt className="text-muted">+ المبالغ المقترضة</dt><dd dir="ltr" className="text-left">{fmt3(s.borrowed)}</dd>
+        <dt className="text-muted">+ الرصيد المرحّل</dt><dd dir="ltr" className="text-left">{fmt3(s.carryIn)}</dd>
+        <dt className="text-muted">− صافي المصروفات</dt><dd dir="ltr" className="text-left">{fmt3(s.paid)}</dd>
+        <dt className="font-bold">= الرصيد الفعلي</dt><dd dir="ltr" className="text-left font-extrabold">{fmt3(s.balance)}</dd>
+      </dl>
+      <label htmlFor="rec-mine" className="text-sm font-bold text-muted">الرصيد حسب حسابك الشخصي</label>
+      <input id="rec-mine" type="number" inputMode="decimal" step="0.001" value={mine} onChange={(e) => setMine(e.target.value)} placeholder="0.000" className="input num" />
+      {has && (
+        <div id="rec-result" className="flex flex-col gap-1 text-[12px]">
+          {diff === 0 ? <p className="font-bold text-good">مطابق تماماً.</p> : (
+            <>
+              <p className="font-bold">الفرق: <span className="num" dir="ltr">{fmt3(Math.abs(diff) / 1000)}</span> ر.ع — رصيد المنصة {diff > 0 ? 'أعلى' : 'أقل'} من حسابك.</p>
+              <p className="text-muted">{diff > 0
+                ? 'أي أن مصروفاً بهذا المبلغ في حسابك غير مسجل هنا، أو أن دخلاً أو سلفة أو استرجاعاً مسجلاً هنا لا يدخل في حسابك.'
+                : 'أي أن مصروفاً مسجلاً هنا غير موجود في حسابك (ربما مكرر)، أو أن دخلاً في حسابك غير مسجل هنا.'}</p>
+              {matches.one.length > 0 && <><p className="font-bold">مبالغ تساوي الفرق:</p>{matches.one.map((e) => <p key={e.id} className="rec-match rounded-lg bg-surface2 px-2 py-1">{e.label} · <span className="num">{fmt3(e.b / 1000)}</span></p>)}</>}
+              {matches.two.length > 0 && <><p className="font-bold">مبلغان مجموعهما أو فرقهما يساوي الفرق:</p>{matches.two.map(([a, b, op]) => <p key={a.id + b.id} className="rec-match rounded-lg bg-surface2 px-2 py-1">{a.label} ({fmt3(a.b / 1000)}) {op} {b.label} ({fmt3(b.b / 1000)})</p>)}</>}
+              {!matches.one.length && !matches.two.length && <p className="text-muted">لا توجد عملية أو دخل بمبلغ الفرق نفسه. راجع مصروفات لم تُسجَّل بعد، أو تقريب مبالغ في حسابك.</p>}
+            </>
+          )}
+        </div>
+      )}
+    </Card>
   );
 }

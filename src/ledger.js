@@ -45,7 +45,7 @@ export function editTx(month, id, patch, now = Date.now(), links = {}) {
     delete next.to;
   }
   const moved = !!patch.catId && patch.catId !== t.catId;
-  const out = moved ? stampMoved(next, t.catId, links) : next;
+  const out = moved ? stampMoved({ ...next, reclassFrom: t.catId, movedAt: now }, t.catId, links) : next;
   return { month: { ...month, transactions: month.transactions.map((x) => (x.id === id ? out : x)) }, ok: true, moved };
 }
 
@@ -57,7 +57,7 @@ export function natureClash(a, b) {
   return `لا يمكن نقل عمليات «${a.name}» (${FUND_WORD[itemFund(a)]}) إلى «${b.name}» (${FUND_WORD[itemFund(b)]}): طبيعتهما المحاسبية مختلفة، فيتغير مبلغ الادخار والاستهلاك. اختر بنداً من النوع نفسه، أو أرشف البند.`;
 }
 const FUND_WORD = { expense: 'مصروف استهلاكي', saving: 'ادخار', emergency: 'صندوق طوارئ' };
-export function moveItemTxs(month, fromId, toId, links = {}) {
+export function moveItemTxs(month, fromId, toId, links = {}, now = Date.now()) {
   const to = itemOf(month, toId);
   if (!to || fromId === toId) return fail(month, 'اختر بنداً آخر موجوداً.');
   const clash = natureClash(itemOf(month, fromId), to);
@@ -66,7 +66,7 @@ export function moveItemTxs(month, fromId, toId, links = {}) {
   const transactions = month.transactions.map((t) => {
     if (t.catId !== fromId || txType(t) === 'transfer') return t;
     n++;
-    return stampMoved({ ...t, catId: toId, account: to.account, movedFrom: t.movedFrom || fromId }, fromId, links);
+    return stampMoved({ ...t, catId: toId, account: to.account, movedFrom: t.movedFrom || fromId, movedAt: now }, fromId, links);
   });
   return { month: { ...month, transactions }, ok: true, count: n };
 }
@@ -158,9 +158,64 @@ export function findDuplicates(month) {
   return out;
 }
 
+// ---------- إعادة التسجيل بعد الأرشفة أو الحذف ----------
+// في الإصدارات حتى «دورة الراتب والسلف» لم يكن نقل عملية ممكناً، وحذف بند له عمليات كان يؤرشفه وتبقى عملياته محسوبة.
+// فإعادة تسجيل المصروف على بند جديد ثم حذف البند الأصلي تُنتج عمليتين محسوبتين لمصروف واحد.
+// العملية «مخفية» إن كان بندها مؤرشفاً أو فئته مؤرشفة أو محذوفاً.
+export function hiddenItemIds(month) {
+  const archSec = new Set((month.sections || []).filter((x) => x.archived).map((x) => x.id));
+  const known = new Set(month.categories.map((c) => c.id));
+  const hidden = new Set(month.categories.filter((c) => c.archived || archSec.has(c.group)).map((c) => c.id));
+  return (id) => hidden.has(id) || !known.has(id);
+}
+// أزواج مرشّحة: عملية على بند مخفي + عملية بالنوع والمبلغ نفسيهما على بند ظاهر أُدخلت بعدها. للمراجعة فقط، لا تُحذف تلقائياً.
+// dismissed: مفاتيح أزواج أكّد المستخدم أنها مستقلة.
+export const reentryKey = (a, b) => `${a.id}>${b.id}`;
+// moved: الأصلية نُقلت من بند حُذف إلى بند فيه عملية بالمبلغ نفسه أُدخلت بعدها (وقبل النقل إن عُرف وقته):
+// تكرار محتمل أقل يقيناً (قد تكون دفعتين مستقلتين)، فيُعرض للمراجعة بمستوى «تنبيه».
+export function findReentries(month, dismissed = []) {
+  const isHidden = hiddenItemIds(month);
+  const skip = new Set(dismissed);
+  const real = month.transactions.filter((t) => txType(t) !== 'transfer');
+  const used = new Set();
+  const out = [];
+  const byOrder = (a, b) => (a.created || 0) - (b.created || 0) || (a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+  const same = (o, n) => n.id !== o.id && !used.has(n.id) && txType(n) === txType(o) && toBaisa(n.amount) === toBaisa(o.amount)
+    && (n.created || 0) >= (o.created || 0) && !skip.has(reentryKey(o, n));
+  for (const o of real.filter((t) => isHidden(t.catId)).sort(byOrder)) {
+    const re = real.filter((n) => !isHidden(n.catId) && same(o, n)).sort(byOrder)[0];
+    if (!re) continue;
+    used.add(re.id); used.add(o.id);
+    out.push({ orig: o, re, key: reentryKey(o, re), kind: 'hidden' });
+  }
+  const gone = (id) => isHidden(id);
+  for (const o of real.filter((t) => !used.has(t.id) && (t.movedFrom || t.reclassFrom) && gone(t.movedFrom || t.reclassFrom) && !isHidden(t.catId)).sort(byOrder)) {
+    const re = real.filter((n) => n.catId === o.catId && !n.movedFrom && !n.reclassFrom && (!o.movedAt || (n.created || 0) <= o.movedAt) && same(o, n)).sort(byOrder)[0];
+    if (!re) continue;
+    used.add(re.id); used.add(o.id);
+    out.push({ orig: o, re, key: reentryKey(o, re), kind: 'moved' });
+  }
+  return out;
+}
+// تصحيح زوج بعد موافقة المستخدم: تبقى عملية واحدة على البند الظاهر، والأخرى تُحذف.
+// keep = 'orig': تُنقل العملية الأصلية (بمعرّفها وتاريخها ووقت إدخالها) إلى بند العملية المُعاد تسجيلها، وتُحذف المُعاد تسجيلها.
+// keep = 're': تبقى المُعاد تسجيلها كما هي، وتُحذف الأصلية.
+// لا يتغير أي مبلغ؛ ينقص صافي المصروفات بمبلغ العملية المحذوفة فقط.
+export function resolveReentry(month, origId, reId, keep = 'orig', now = Date.now(), links = {}) {
+  const o = month.transactions.find((t) => t.id === origId), n = month.transactions.find((t) => t.id === reId);
+  if (!o || !n || o.id === n.id) return fail(month, 'لم تعد إحدى العمليتين موجودة.');
+  if (txType(o) !== txType(n) || toBaisa(o.amount) !== toBaisa(n.amount)) return fail(month, 'العمليتان مختلفتان في النوع أو المبلغ.');
+  if (keep === 're') return { month: { ...month, transactions: month.transactions.filter((t) => t.id !== o.id) }, ok: true, kept: n.id, removed: o.id };
+  const linkPatch = {};
+  if (o.debtId === undefined && o.goalId === undefined && (n.debtId !== undefined || n.goalId !== undefined)) { linkPatch.debtId = n.debtId ?? null; linkPatch.goalId = n.goalId ?? null; }
+  const r = editTx({ ...month, transactions: month.transactions.filter((t) => t.id !== n.id) }, o.id, { catId: n.catId, ...linkPatch }, now, links);
+  if (!r.ok) return r;
+  return { month: r.month, ok: true, kept: o.id, removed: n.id };
+}
+
 // ---------- فحص سلامة البيانات لشهر (قراءة فقط، لا يغيّر شيئاً) ----------
 // similar: عمليات بنفس المبلغ على البند نفسه أو بالملاحظة نفسها داخل الدورة — للمراجعة فقط، ولا تُعدّ تكراراً مؤكداً
-export function monthHealth(month, settings = {}) {
+export function monthHealth(month, settings = {}, dismissed = []) {
   const known = new Map(month.categories.map((c) => [c.id, c]));
   const real = month.transactions.filter((t) => txType(t) !== 'transfer');
   const orphans = real.filter((t) => !known.has(t.catId));
@@ -186,7 +241,7 @@ export function monthHealth(month, settings = {}) {
     seen.add(sig);
     similar.push([...list].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.created || 0) - (b.created || 0))));
   }
-  return { orphans, archived, outside, range, similar };
+  return { orphans, archived, outside, range, similar, reentries: findReentries(month, dismissed) };
 }
 
 // توقيع ثابت لمحتوى شهر (لاكتشاف تغيّره قبل التراجع)

@@ -30,3 +30,14 @@ export function undoEntry(store, e) {
   if (monthSig(m) !== e.afterSig) return { store, ok: false, note: 'تغيّر الشهر بعد هذا التعديل؛ تراجع عن التعديلات الأحدث أولاً.' };
   return { store: { ...store, months: store.months.map((x) => (x.id === e.monthId ? e.before : x)) }, ok: true };
 }
+
+// أزواج «إعادة تسجيل» أكّد المستخدم أنها عمليات مستقلة (ليست تكراراً): تُحفظ منفصلة عن البيانات المالية
+export const REVIEWED_KEY = 'salary-tracker-omr-reviewed';
+export function loadReviewed() {
+  try { const v = JSON.parse(localStorage.getItem(REVIEWED_KEY)); return Array.isArray(v) ? v : []; } catch (e) { return []; }
+}
+export function addReviewed(key) {
+  const list = [...new Set([...loadReviewed(), key])];
+  try { localStorage.setItem(REVIEWED_KEY, JSON.stringify(list)); } catch (e) { /* اختياري */ }
+  return list;
+}

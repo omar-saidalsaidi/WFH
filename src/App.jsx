@@ -23,7 +23,7 @@ import { monthSummary, monthAlerts, closingBalance, remainingInfo, toBaisa, sumO
 import { PlanActualTable, AnnualView, ToolsTab } from './features.jsx';
 import { MonthReport, AnnualReport, annualText } from './reports.jsx';
 import { applySectionOp } from './sections.js';
-import { editTx, deleteItem as deleteItemOp, mergeItems, moveBudget, assignOrphans, moveTxToMonth } from './ledger.js';
+import { editTx, deleteItem as deleteItemOp, mergeItems, moveBudget, assignOrphans, moveTxToMonth, hiddenItemIds, resolveReentry } from './ledger.js';
 import { linksTo, itemLinks } from './links.js';
 import { entryFor, pushAudit, undoEntry, markUndone } from './audit.js';
 import { ManageSectionsSheet, SectionRenameSheet } from './sectionsView.jsx';
@@ -227,6 +227,11 @@ export default function App() {
     mergeItems: (src, dst, label) => change(label, (m) => mergeItems(m, src, dst, todayISO(), itemLinks(store))),
     moveBudget: (from, to, amount, label) => change(label, (m) => moveBudget(m, from, to, amount)),
     assignOrphans: (to, label) => change(label, (m) => assignOrphans(m, to)),
+    // تصحيح عملية محسوبة مرتين بعد إعادة التصنيف: نسخة احتياطية كاملة قبله، وقيد في سجل التعديلات للتراجع
+    resolveReentry: (origId, reId, keep, label) => {
+      saveSnapshot(store, 'قبل تصحيح عملية محسوبة مرتين');
+      return change(label, (m) => resolveReentry(m, origId, reId, keep, Date.now(), itemLinks(store)));
+    },
     moveTxToMonth: (txId, toMonthId) => {
       const r = moveTxToMonth(store, state.id, txId, toMonthId);
       // يمس شهرين، فيُسجَّل للاطلاع ولا يُتراجع عنه من السجل (يُعاد بالنقل العكسي)
@@ -309,7 +314,13 @@ export default function App() {
       <BottomNav tab={tab} setTab={setTab} onAdd={() => openSheet()} />
 
       {sheet && (
-        <EntrySheet cats={data.cats} initial={sheet.catId} ledger={store} onClose={() => setSheet(null)}
+        <EntrySheet cats={data.cats} initial={sheet.catId} ledger={store} month={state} onClose={() => setSheet(null)}
+          onMoveExisting={(t, to) => {
+            const from = state.categories.find((c) => c.id === t.catId)?.name || 'بند محذوف';
+            const r = act.editTx(t.id, { catId: to.id }, `نقل عملية ${fmtShort(t.amount)} ر.ع من «${from}» إلى «${to.name}»`);
+            if (r.ok) { setSheet(null); setToast(`نُقلت العملية الموجودة إلى «${to.name}» دون تسجيل جديد`); }
+            return r.ok ? null : r.note;
+          }}
           onSave={(tx, name) => { act.addTx(tx); setSheet(null); setToast(`سُجّل ${fmtShort(tx.amount)} ر.ع على ${name}`); }} />
       )}
 
@@ -919,7 +930,7 @@ function DeleteItemPanel({ item, txCount, others, onOp, onCancel, links = [] }) 
         </select>
       )}
       {mode === 'move' && <LinksNote links={links} />}
-      {opt('archive', 'أرشفة البند', 'يختفي من القوائم، وتبقى عملياته محسوبة وظاهرة في السجل وفي «فحص سلامة البيانات».')}
+      {opt('archive', 'أرشفة البند', 'يختفي من القوائم، وتبقى عملياته محسوبة وظاهرة في السجل وفي «فحص سلامة البيانات». لا تُعِد تسجيل مصروفاته على بند آخر وإلا حُسبت مرتين؛ استخدم النقل بدلاً من ذلك.')}
       {opt('purge', 'حذف البند وعملياته نهائياً', 'يُنقص صافي المصروفات بمجموع هذه العمليات. تُؤخذ نسخة تلقائية قبل الحذف.')}
       {mode === 'purge' && (
         <label className="flex items-center gap-2 text-[13px] font-bold text-bad">
@@ -1353,7 +1364,7 @@ function TxRow({ t, c, cardName, onDelete, onEdit }) {
 // ارتباط العملية بدين أو هدف ادخار (debtId / goalId): افتراضياً من البند المخصص، ويمكن تغييره صراحة.
 // يظهر الحقل فقط عند وجود ديون أو أهداف، فلا يضيف تعقيداً لمن لا يستخدمها.
 const linkValue = (t) => (t.debtId ? `d:${t.debtId}` : t.goalId ? `g:${t.goalId}` : 'none');
-function EntrySheet({ cats, initial, onSave, onClose, edit = null, ledger = null }) {
+function EntrySheet({ cats, initial, onSave, onClose, edit = null, ledger = null, month = null, onMoveExisting = null }) {
   const [type, setType] = useState(edit ? txType(edit) : 'expense');
   const [catId, setCatId] = useState(edit ? edit.catId || '' : initial || '');
   const { cards } = useMeta();
@@ -1383,6 +1394,14 @@ function EntrySheet({ cats, initial, onSave, onClose, edit = null, ledger = null
   const a = parseFloat(amount);
   const back = type === 'withdrawal' || type === 'refund';
   const after = !edit && cat && type !== 'transfer' && !isNaN(a) && a > 0 ? round3(cat.remaining + (back ? a : -a)) : null;
+  // منع إعادة التسجيل: المبلغ نفسه مسجل على بند مؤرشف أو محذوف في هذه الدورة وما زال محسوباً.
+  // إعادة تسجيله تحسبه مرتين؛ الصحيح نقل العملية الموجودة. يبقى الحفظ متاحاً إن كانت دفعة مستقلة فعلاً.
+  const hiddenSame = useMemo(() => {
+    if (edit || !month || type === 'transfer' || isNaN(a) || a <= 0) return [];
+    const isHidden = hiddenItemIds(month);
+    return month.transactions.filter((t) => txType(t) === type && isHidden(t.catId) && Math.round(t.amount * 1000) === Math.round(a * 1000));
+  }, [edit, month, type, a]);
+  const nameIn = (id) => month?.categories.find((c) => c.id === id)?.name || 'بند محذوف';
   // السحب يكون من بند ادخار أو صندوق طوارئ فقط
   const options = type === 'withdrawal' ? cats.filter((c) => itemFund(c) !== 'expense') : cats;
   const submit = (e) => {
@@ -1454,6 +1473,18 @@ function EntrySheet({ cats, initial, onSave, onClose, edit = null, ledger = null
         </div>
         )}
 
+        {hiddenSame.length > 0 && (
+          <div id="f-reentry-warn" className="-mt-2 flex flex-col gap-1.5 rounded-xl border border-warn/40 bg-warn/10 p-2.5 text-[12px]">
+            <p className="font-bold text-warn">هذا المبلغ مسجل مسبقاً على بند مؤرشف أو محذوف، وما زال محسوباً في المصروفات. إن كنت تعيد تصنيفه فانقل العملية الموجودة بدل تسجيلها مرة ثانية.</p>
+            {hiddenSame.map((t) => (
+              <div key={t.id} className="flex items-center gap-2">
+                <span className="min-w-0 flex-1"><span className="num">{dateLabel(t.date)}</span> · «{nameIn(t.catId)}» · <span className="num">{fmtShort(t.amount)}</span>{t.note ? ` · ${t.note}` : ''}</span>
+                <button type="button" disabled={!cat} onClick={() => { const e1 = onMoveExisting?.(t, cat); if (e1) setErr(e1); }} className="h-9 shrink-0 rounded-lg bg-accent px-2.5 text-[11px] font-bold text-white disabled:opacity-40">{cat ? `نقلها إلى «${cat.name}»` : 'اختر البند أولاً'}</button>
+              </div>
+            ))}
+            <p className="text-[11px] text-muted">إن كانت هذه دفعة جديدة مستقلة فاحفظها عادياً.</p>
+          </div>
+        )}
         {type !== 'transfer' && cat && origFund && itemFund(cat) !== origFund && (
           <p id="f-nature-warn" className="-mt-2 rounded-lg bg-warn/10 px-2.5 py-1.5 text-[11px] font-bold text-warn">تنبيه: البند الجديد {FUNDS[itemFund(cat)]} والأصلي {FUNDS[origFund]}، فيتغير مبلغ الادخار والاستهلاك. تابع فقط إن كان التصنيف الأصلي خاطئاً.</p>
         )}

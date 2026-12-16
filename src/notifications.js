@@ -8,6 +8,9 @@
 import { monthAlerts, monthSummary, spendWarning, currentCycle, checkSummary, txType } from './finance.js';
 import { salaryCountdown, cycleRange } from './schedule.js';
 import { danglingLinks } from './integrity.js';
+import { findReentries } from './ledger.js';
+import { REVIEWED_KEY } from './audit.js';
+const loadReviewedSafe = () => { try { const v = JSON.parse(localStorage.getItem(REVIEWED_KEY)); return Array.isArray(v) ? v : []; } catch (e) { return []; } };
 import { findDuplicates } from './ledger.js';
 
 export const NOTIF_KEY = 'salary-tracker-omr-notifications';
@@ -71,9 +74,10 @@ export function computeConditions(store, today) {
     const known = new Set(month.categories.map((c) => c.id));
     const orphans = month.transactions.filter((t) => txType(t) !== 'transfer' && !known.has(t.catId)).length;
     const links = danglingLinks(store, iso);
-    if (orphans || links.length) {
-      const parts = [orphans ? `${orphans} عملية بلا بند` : '', ...links.map((l) => `${l.label} مرتبط ببند ${l.archived ? 'مؤرشف' : 'محذوف'}`)].filter(Boolean);
-      out.push({ key: `integrity:${period}:${orphans}:${links.map((l) => l.kind + l.ownerId).join(',')}`, kind: 'integrity', level: 'warn', title: 'بيانات تحتاج مراجعة بعد تعديل البنود', desc: `${parts.join('، ')}. راجعها من «الأدوات ← فحص سلامة البيانات». لم يُغيَّر شيء.` });
+    const reent = findReentries(month, loadReviewedSafe()).length;
+    if (orphans || links.length || reent) {
+      const parts = [reent ? `${reent} عملية محسوبة مرتين محتملة بعد إعادة التصنيف` : '', orphans ? `${orphans} عملية بلا بند` : '', ...links.map((l) => `${l.label} مرتبط ببند ${l.archived ? 'مؤرشف' : 'محذوف'}`)].filter(Boolean);
+      out.push({ key: `integrity:${period}:${reent}:${orphans}:${links.map((l) => l.kind + l.ownerId).join(',')}`, kind: 'integrity', level: 'warn', title: 'بيانات تحتاج مراجعة بعد تعديل البنود', desc: `${parts.join('، ')}. راجعها من «الأدوات ← فحص سلامة البيانات». لم يُغيَّر شيء.` });
     }
     const bad = checkSummary(s);
     if (bad.length) out.push({ key: `mismatch:${period}`, kind: 'mismatch', level: 'bad', title: 'عدم تطابق في المؤشرات المالية', desc: `تعذّر التحقق من: ${bad.join('، ')}. لم تُعدَّل أي بيانات.` });

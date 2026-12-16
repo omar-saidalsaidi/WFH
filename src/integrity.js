@@ -60,7 +60,7 @@ export function danglingLinks(store, today) {
 }
 
 // ---------- الفحص الشامل ----------
-export function runAudit(store, today) {
+export function runAudit(store, today, dismissed = []) {
   const issues = [];
   const add = (x) => issues.push(x);
   const set = store.settings || {};
@@ -70,7 +70,7 @@ export function runAudit(store, today) {
   const months = [...store.months].sort((a, b) => (a.period < b.period ? 1 : -1)).map((m) => {
     const where = { monthId: m.id, monthLabel: m.label };
     const s = monthSummary(m, today, cycleOpts(store, m, today));
-    const h = monthHealth(m, set);
+    const h = monthHealth(m, set, dismissed);
     const mism = checkSummary(s);
     for (const name of mism) add({ ...where, level: 'error', code: 'formula', title: 'تناقض في المعادلات', cause: `لم تتحقق القاعدة: ${name}.`, fix: 'لا تعتمد هذا التقرير. صدّر نسخة احتياطية واحتفظ بها، ولا تعدّل البيانات يدوياً.' });
     const ref = referenceTotals(m);
@@ -78,6 +78,10 @@ export function runAudit(store, today) {
       if (toBaisa(ref[k]) !== toBaisa(s[k])) add({ ...where, level: 'error', code: 'reference', title: `اختلاف في «${REF_NAMES[k]}» بين اللوحة والتقرير والحساب المرجعي`, cause: `المعروض ${f3(s[k])} والمحسوب مباشرة من العمليات ${f3(ref[k])}.`, fix: 'لا تعتمد هذا التقرير. صدّر نسخة احتياطية واحتفظ بها، ولا تعدّل البيانات يدوياً.' });
     }
     if (h.orphans.length) add({ ...where, level: 'error', code: 'orphan', title: `${h.orphans.length} عملية بلا بند`, cause: 'سُجّلت على بند لم يعد موجوداً (حُذف في إصدار سابق). مبالغها محسوبة في صافي المصروفات لكنها لا تظهر في جداول البنود.', fix: 'افتح الدورة، ثم «عمليات بلا بند»، وأسندها إلى البند الصحيح.' });
+    for (const { orig, re, kind } of h.reentries) {
+      const nm = (id) => m.categories.find((c) => c.id === id)?.name || 'بند محذوف';
+      add({ ...where, level: kind === 'moved' ? 'warn' : 'error', code: 'reentry', title: kind === 'moved' ? `عمليتان بمبلغ ${f3(orig.amount)} ر.ع على «${nm(re.catId)}» إحداهما منقولة من بند محذوف` : `عملية محسوبة مرتين محتملة: ${f3(orig.amount)} ر.ع على «${nm(orig.catId)}» و«${nm(re.catId)}»`, cause: kind === 'moved' ? `الأولى (${orig.date}) نُقلت من بند حُذف، والثانية (${re.date}) سُجّلت على «${nm(re.catId)}» قبل النقل. هذا ما يحدث عند إعادة تسجيل مصروف ثم نقل الأصلي إلى البند نفسه.` : `الأولى (${orig.date}) على بند ${m.categories.some((c) => c.id === orig.catId) ? 'مؤرشف' : 'محذوف'} وما زالت محسوبة، والثانية (${re.date}) بالمبلغ نفسه على «${nm(re.catId)}» وأُدخلت بعدها. هذا ما يحدث عند إعادة تسجيل مصروف على بند جديد ثم حذف البند الأصلي.`, fix: 'افتح الدورة، ثم «عمليات محسوبة مرتين بعد إعادة التصنيف»، واختر العملية التي تبقى. إن كانتا دفعتين مستقلتين فاختر «ليستا تكراراً».' });
+    }
     const dups = findDuplicates(m);
     if (dups.length) add({ ...where, level: 'warn', code: 'dup', title: `${dups.length} عملية مكررة محتملة`, cause: 'عمليتان متطابقتان (البند والمبلغ والتاريخ والبطاقة والملاحظة) أُدخلتا خلال عشر دقائق.', fix: 'قارن «وقت الإدخال» في «عمليات متشابهة للمراجعة» واحذف المكررة فقط إن تأكدت.' });
     else if (h.similar.length) add({ ...where, level: 'info', code: 'similar', title: `${h.similar.length} مجموعة عمليات متشابهة`, cause: 'نفس المبلغ على البند نفسه أو بالملاحظة نفسها. قد تكون اشتراكاً متكرراً أو تكراراً بعد إعادة تصنيف.', fix: 'راجعها في «عمليات متشابهة للمراجعة». لا يُحذف شيء تلقائياً.' });
@@ -94,7 +98,7 @@ export function runAudit(store, today) {
       if (t.goalId && !goalIds.has(t.goalId)) add({ ...where, level: 'error', code: 'txGoal', title: 'عملية مرتبطة بهدف محذوف', cause: `عملية ${f3(t.amount)} بتاريخ ${t.date} تحمل ربطاً بهدف لم يعد موجوداً.`, fix: 'عدّل العملية من «السجل» واختر الهدف الصحيح أو «بلا ربط».' });
       if (debts.some((d) => countsForDebt(t, d)) && goals.some((g) => countsForGoal(t, g))) add({ ...where, level: 'error', code: 'double', title: 'عملية محتسبة لدين وهدف معاً', cause: `عملية ${f3(t.amount)} بتاريخ ${t.date} تُحتسب سداداً ومساهمة في الوقت نفسه.`, fix: 'عدّل العملية واختر ارتباطاً واحداً.' });
     }
-    return { id: m.id, label: m.label, period: m.period, mismatches: mism, orphans: h.orphans.length, archived: h.archived.length, outside: h.outside.length, similar: h.similar.length, paid: s.paid, planned: s.planned, balance: s.balance };
+    return { id: m.id, label: m.label, period: m.period, mismatches: mism, orphans: h.orphans.length, reentries: h.reentries.length, archived: h.archived.length, outside: h.outside.length, similar: h.similar.length, paid: s.paid, planned: s.planned, balance: s.balance };
   });
 
   const links = danglingLinks(store, today);
