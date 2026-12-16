@@ -84,13 +84,16 @@ test('التنبيهات: 80٪ و100٪ والاستحقاق', () => {
   assert.ok(kinds.includes('over:fun'));
   assert.ok(kinds.includes('over:emergency'));
   assert.ok(kinds.includes('due:rent'), 'الإيجار مستحق بعد يومين');
-  assert.ok(kinds.includes('overdue:net'), 'النت تأخر');
+  // دورة الراتب 23 نوفمبر – 22 ديسمبر: النت (يوم 20) يستحق 20 ديسمبر، فليس متأخراً يوم 23 نوفمبر
+  assert.ok(!kinds.includes('overdue:net'), 'النت ليس متأخراً في بداية الدورة');
   assert.equal(a[0].level, 'bad', 'الأخطر أولاً');
+  const later = monthAlerts(m, { months: [m], debts: [] }, '2026-12-21').map((x) => `${x.kind}:${x.itemId}`);
+  assert.ok(later.includes('overdue:net'), 'النت تأخر بعد 20 ديسمبر');
 });
 
 test('الديون: الرصيد المتبقي والجدول وتاريخ الانتهاء', () => {
   const m1 = month({ id: 'a', period: '2026-10', transactions: [tx('debt', 100, '2026-10-01')] });
-  const m2 = month({ id: 'b', period: '2026-11', transactions: [tx('debt', 100, '2026-11-01'), tx('debt', 50, '2026-09-30')] });
+  const m2 = month({ id: 'b', period: '2026-11', transactions: [tx('debt', 100, '2026-11-23'), tx('debt', 50, '2026-09-30')] });
   const store = { months: [m1, m2] };
   const d = { id: 'd', name: 'قرض', opening: 1000, asOf: '2026-10-01', installment: 100, dueDay: 1, linkedCatId: 'debt' };
   const st = debtStatus(d, store, '2026-11-23');
@@ -98,8 +101,9 @@ test('الديون: الرصيد المتبقي والجدول وتاريخ ال
   assert.equal(st.remaining, 800);
   assert.equal(st.installmentsLeft, 8);
   assert.equal(st.paidThisMonth, 100);
-  assert.equal(st.next[0].date, '2026-12-01', 'قسط هذا الشهر مدفوع فيبدأ الجدول من الشهر القادم');
-  assert.equal(st.endDate, '2027-07-01');
+  // قسط دورة نوفمبر (23 نوفمبر – 22 ديسمبر، يوم 1 = 1 ديسمبر) مدفوع، فيبدأ الجدول من دورة ديسمبر (1 يناير)
+  assert.equal(st.next[0].date, '2027-01-01', 'قسط هذه الدورة مدفوع فيبدأ الجدول من الدورة القادمة');
+  assert.equal(st.endDate, '2027-08-01');
   // دفعة يدوية وقسط أخير جزئي
   const st2 = debtStatus({ ...d, payments: [{ date: '2026-11-10', amount: 750 }] }, store, '2026-11-23');
   assert.equal(st2.remaining, 50);

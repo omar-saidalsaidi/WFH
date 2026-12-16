@@ -17,7 +17,8 @@ let failed = 0, passed = 0;
 const check = (area, name, cond, extra = '') => { results.push({ area, name, ok: !!cond }); if (cond) { passed++; console.log(`  ✓ ${name}`); } else { failed++; console.log(`  ✗ ${name} ${extra}`); } };
 
 const pad = (n) => String(n).padStart(2, '0');
-const now = new Date();
+// تاريخ ثابت بعد يوم الصرف (23): سجل الشهر الحالي هو دورة الراتب الجارية (كانت الاختبارات تعتمد على تاريخ الجهاز)
+const now = new Date('2026-12-26T12:00:00+04:00');
 const per = (k) => { const d = new Date(now.getFullYear(), now.getMonth() + k, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
 const P1 = per(-1), P = per(0);
 const day = `${P}-${pad(Math.min(now.getDate(), 28))}`;
@@ -52,6 +53,7 @@ const errs = [];
 async function open(scheme = 'light', data = v5, opts = {}) {
   const ctx = await b.newContext({ ...devices['iPhone 13'], deviceScaleFactor: 1, colorScheme: scheme, acceptDownloads: true, ...opts });
   const p = await ctx.newPage();
+  await p.clock.setFixedTime(now);
   p.on('pageerror', (e) => errs.push(e.message));
   p.on('console', (m) => m.type() === 'error' && !/net::ERR|Failed to load resource/.test(m.text()) && errs.push(m.text()));
   await p.goto(URL);

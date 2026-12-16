@@ -1,4 +1,5 @@
-import { cyclePeriodOf, cycleRange, isoSerial } from './schedule.js';
+import { cyclePeriodOf, cycleRange, isoSerial, dueInCycle } from './schedule.js';
+import { linkMatcher } from './links.js';
 // الحسابات المالية الصافية (بلا واجهة) — مغطاة باختبارات في tests/finance.test.mjs
 // المصطلحات:
 //   المخطط (planned)  = المخصص للبند في الشهر
@@ -232,29 +233,35 @@ export const pct2 = (x) => (x == null ? '—' : `${(Math.round(x * 10000) / 100)
 export const pctLabel = (pct) => (pct == null ? null : `${Math.round(pct * 10) / 10}٪`);
 
 // ---------- التنبيهات ----------
-export function monthAlerts(month, store, today) {
-  const s = monthSummary(month, today);
+// مواعيد الاستحقاق تُحسب داخل دورة الراتب لا الشهر الميلادي: يوم 5 في دورة نوفمبر (23 نوفمبر – 22 ديسمبر) = 5 ديسمبر
+export function monthAlerts(month, store, today, opts = cycleOpts(store, month, today)) {
+  const s = monthSummary(month, today, opts);
+  const set = store.settings || {};
   const out = [];
+  const daysTo = (iso) => isoSerial(iso) - isoSerial(today);
   for (const i of s.items) {
+    if (i.archived) continue; // المؤرشف لا ينبّه (يظهر في «فحص سلامة البيانات»)
     if (i.planned <= 0 && i.paid > 0) out.push({ kind: 'over', level: 'bad', itemId: i.id, name: i.name, amount: i.paid });
     else if (i.status === 'bad') out.push({ kind: 'over', level: 'bad', itemId: i.id, name: i.name, amount: r3(i.paid - i.planned), pct: i.exec });
     else if (i.status === 'warn') out.push({ kind: 'near', level: 'warn', itemId: i.id, name: i.name, pct: i.exec, amount: i.remaining });
-    if (s.isCurrent && i.dueDay && i.paid < i.planned) {
-      const left = i.dueDay - s.dayNow;
-      if (left < 0) out.push({ kind: 'overdue', level: 'bad', itemId: i.id, name: i.name, date: dueDate(month.period, i.dueDay), amount: r3(i.planned - i.paid) });
-      else if (left <= DUE_SOON_DAYS) out.push({ kind: 'due', level: 'warn', itemId: i.id, name: i.name, date: dueDate(month.period, i.dueDay), days: left, amount: r3(i.planned - i.paid) });
+    if (s.isCurrent && today && month.period && i.dueDay && i.paid < i.planned) {
+      const date = dueInCycle(month.period, i.dueDay, set);
+      const left = daysTo(date);
+      if (left < 0) out.push({ kind: 'overdue', level: 'bad', itemId: i.id, name: i.name, date, amount: r3(i.planned - i.paid) });
+      else if (left <= DUE_SOON_DAYS) out.push({ kind: 'due', level: 'warn', itemId: i.id, name: i.name, date, days: left, amount: r3(i.planned - i.paid) });
     }
   }
-  if (s.isCurrent) {
+  if (s.isCurrent && today && month.period) {
     for (const d of store.debts || []) {
       const st = debtStatus(d, store, today);
       if (st.remaining <= 0 || !d.dueDay) continue;
       // إن كان القسط مرتبطاً ببند في الشهر فتنبيه البند يكفي
-      if (d.linkedCatId && month.categories.some((c) => c.id === d.linkedCatId && c.dueDay)) continue;
+      if (d.linkedCatId && month.categories.some((c) => c.id === d.linkedCatId && c.dueDay && !c.archived)) continue;
       if (st.paidThisMonth >= Math.min(d.installment, st.remaining)) continue;
-      const left = d.dueDay - s.dayNow;
-      if (left >= 0 && left <= DUE_SOON_DAYS) out.push({ kind: 'debtDue', level: 'warn', debtId: d.id, name: d.name, date: dueDate(month.period, d.dueDay), days: left, amount: d.installment });
-      else if (left < 0) out.push({ kind: 'debtOverdue', level: 'bad', debtId: d.id, name: d.name, date: dueDate(month.period, d.dueDay), amount: d.installment });
+      const date = dueInCycle(month.period, d.dueDay, set);
+      const left = daysTo(date);
+      if (left >= 0 && left <= DUE_SOON_DAYS) out.push({ kind: 'debtDue', level: 'warn', debtId: d.id, name: d.name, date, days: left, amount: d.installment });
+      else if (left < 0) out.push({ kind: 'debtOverdue', level: 'bad', debtId: d.id, name: d.name, date, amount: d.installment });
     }
   }
   const rank = { bad: 0, warn: 1 };
@@ -262,30 +269,42 @@ export function monthAlerts(month, store, today) {
 }
 
 // ---------- الديون ----------
-// الرصيد المتبقي = الرصيد الافتتاحي − (العمليات المسجلة على البند المرتبط منذ تاريخ الرصيد + الدفعات اليدوية)
+// الرصيد المتبقي = الرصيد الافتتاحي − (صافي العمليات على البند المرتبط منذ تاريخ الرصيد + الدفعات اليدوية)
+// صافي العمليات: الدفع يُنقص الدين، والاسترجاع على البند نفسه يعيده، والتحويل الداخلي لا يُحتسب.
+// البند المرتبط يُتتبَّع بعد دمجه أو حذفه مع النقل (links.js)، فلا ينقطع حساب الدين بتعديل البنود.
+// «المدفوع هذا الشهر» يُقاس بدورة الراتب الجارية (23 ← 22) لا بالشهر الميلادي.
+const linkedTxs = (store, linkId, since) => {
+  const hit = linkMatcher(store, linkId);
+  const out = [];
+  const seen = new Set();
+  for (const m of store.months) for (const t of m.transactions) if (!seen.has(t.id) && t.date >= since && hit(t)) { seen.add(t.id); out.push(t); }
+  return out;
+};
+const netB = (txs) => txs.reduce((a, t) => a + txSignedB(t), 0);
 export function debtStatus(debt, store, today) {
   const since = debt.asOf || '0000-00-00';
-  const txs = [];
-  if (debt.linkedCatId) {
-    for (const m of store.months) for (const t of m.transactions) if (t.catId === debt.linkedCatId && t.date >= since) txs.push(t);
-  }
+  const set = store.settings || {};
+  const txs = debt.linkedCatId ? linkedTxs(store, debt.linkedCatId, since) : [];
   const manual = (debt.payments || []).filter((p) => p.date >= since);
-  const paidTotal = r3(sum(txs, (t) => t.amount) + sum(manual, (p) => p.amount));
-  const remaining = r3(Math.max(0, debt.opening - paidTotal));
-  const cur = today ? periodOf(today) : null;
-  const paidThisMonth = cur ? r3(sum(txs.filter((t) => periodOf(t.date) === cur), (t) => t.amount) + sum(manual.filter((p) => periodOf(p.date) === cur), (p) => p.amount)) : 0;
+  const paidB = netB(txs) + manual.reduce((a, p) => a + toBaisa(p.amount), 0);
+  const paidTotal = paidB / 1000;
+  const remaining = Math.max(0, toBaisa(debt.opening) - paidB) / 1000;
+  const cur = today ? cyclePeriodOf(today, set) : null;
+  const rng = cur ? cycleRange(cur, set) : null;
+  const inR = (d) => !!rng && d >= rng.start && d <= rng.end;
+  const paidThisMonth = rng ? (netB(txs.filter((t) => inR(t.date))) + manual.filter((p) => inR(p.date)).reduce((a, p) => a + toBaisa(p.amount), 0)) / 1000 : 0;
   const inst = debt.installment > 0 ? debt.installment : 0;
   const count = inst ? Math.ceil(remaining / inst - 1e-9) : null;
   const schedule = [];
   if (inst && remaining > 0 && cur) {
     const day = debt.dueDay || 1;
-    // إن دُفع قسط هذا الشهر يبدأ الجدول من الشهر القادم
+    // إن دُفع قسط هذه الدورة يبدأ الجدول من الدورة القادمة
     let p = paidThisMonth >= Math.min(inst, remaining) ? addMonths(cur, 1) : cur;
-    let left = remaining;
+    let left = toBaisa(remaining);
     for (let k = 0; k < count && k < 240; k++) {
-      const amt = r3(Math.min(inst, left));
-      schedule.push({ date: dueDate(p, day), amount: amt });
-      left = r3(left - amt);
+      const amt = Math.min(toBaisa(inst), left);
+      schedule.push({ date: dueInCycle(p, day, set), amount: amt / 1000 });
+      left -= amt;
       p = addMonths(p, 1);
     }
   }
@@ -297,19 +316,18 @@ export function debtStatus(debt, store, today) {
 }
 
 // ---------- أهداف الادخار ----------
+// المدخر = الرصيد الابتدائي + المساهمات اليدوية + صافي العمليات على البند المرتبط (الإيداع يزيد، والسحب منه يُنقص)
 export function goalStatus(goal, store, today) {
   const since = goal.createdAt || '0000-00-00';
-  let linked = 0;
-  if (goal.linkedCatId) {
-    for (const m of store.months) for (const t of m.transactions) if (t.catId === goal.linkedCatId && t.date >= since) linked += t.amount;
-  }
-  const saved = r3((goal.start || 0) + sum(goal.contributions || [], (c) => c.amount) + linked);
-  const remaining = r3(Math.max(0, goal.target - saved));
+  const linkedB = goal.linkedCatId ? netB(linkedTxs(store, goal.linkedCatId, since)) : 0;
+  const savedB = toBaisa(goal.start || 0) + (goal.contributions || []).reduce((a, c) => a + toBaisa(c.amount), 0) + linkedB;
+  const saved = savedB / 1000;
+  const remaining = Math.max(0, toBaisa(goal.target) - savedB) / 1000;
   const cur = today ? periodOf(today) : null;
   let monthsLeft = null;
   if (goal.deadline && cur) monthsLeft = Math.max(0, monthsBetween(cur, goal.deadline) + 1); // يشمل الشهر الحالي
   const monthly = remaining <= 0 ? 0 : monthsLeft ? r3(remaining / monthsLeft) : remaining;
-  return { saved, remaining, pct: goal.target > 0 ? Math.min(1, saved / goal.target) : 0, monthsLeft, monthly, done: remaining <= 0, late: monthsLeft === 0 && remaining > 0 };
+  return { saved, remaining, pct: goal.target > 0 ? Math.min(1, Math.max(0, saved / goal.target)) : 0, monthsLeft, monthly, done: remaining <= 0, late: monthsLeft === 0 && remaining > 0 };
 }
 
 // ---------- التحليل السنوي ----------

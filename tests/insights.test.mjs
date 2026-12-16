@@ -21,7 +21,7 @@ test('لا مصروفات: حالة فارغة بلا استنتاجات', () =>
 });
 
 test('مثال الطلب: ميزانية 80 ومصروف 110 => تجاوز 30 (37.5٪) وخفض 20 و240 سنوياً', () => {
-  const r = analyzeSpending({ months: [month('2026-10', [tx('food', 60, '2026-10-02'), tx('food', 50, '2026-10-20')])] }, { today: '2026-11-05' });
+  const r = analyzeSpending({ months: [month('2026-10', [tx('food', 60, '2026-10-02'), tx('food', 50, '2026-10-20')])] }, { today: '2026-11-25' });
   const f = r.items.find((x) => x.id === 'food');
   assert.equal(f.planned, 80); assert.equal(f.paid, 110); assert.equal(f.excess, 30);
   assert.equal(Math.round(f.excessPct * 1000) / 10, 37.5);
@@ -35,7 +35,7 @@ test('مثال الطلب: ميزانية 80 ومصروف 110 => تجاوز 30 (
 });
 
 test('بيانات غير كافية: الشهر الحالي فقط لا يولّد اتجاهات', () => {
-  const r = analyzeSpending({ months: [month('2026-11', [tx('fuel', 30, '2026-11-03')])] }, { today: '2026-11-10' });
+  const r = analyzeSpending({ months: [month('2026-11', [tx('fuel', 30, '2026-11-03')])] }, { today: '2026-11-28' });
   assert.equal(r.status, 'limited');
   assert.equal(r.completedMonths, 0);
   assert.match(r.notes[0], /لا يوجد شهر مكتمل/);
@@ -43,7 +43,7 @@ test('بيانات غير كافية: الشهر الحالي فقط لا يول
 });
 
 test('الالتزامات الثابتة والادخار لا يُقترح تخفيضها', () => {
-  const r = analyzeSpending({ months: [month('2026-10', [tx('rent', 135, '2026-10-01'), tx('saving', 50, '2026-10-01')])] }, { today: '2026-11-05' });
+  const r = analyzeSpending({ months: [month('2026-10', [tx('rent', 135, '2026-10-01'), tx('saving', 50, '2026-10-01')])] }, { today: '2026-11-25' });
   const rent = r.items.find((x) => x.id === 'rent');
   assert.equal(rent.kind, 'fixed'); assert.equal(rent.cut, 0); assert.equal(rent.status, 'warn');
   assert.match(rent.tips[0], /الالتزام الثابت/);
@@ -58,7 +58,7 @@ test('عدة أشهر: تكرار التجاوز والزيادة غير الم�
     month('2026-09', [tx('food', 95, '2026-09-05'), tx('fuel', 40, '2026-09-05')]),
     month('2026-10', [tx('food', 70, '2026-10-05'), tx('fuel', 60, '2026-10-05', 'قهوة'), tx('fuel', 2, '2026-10-06', 'قهوة'), tx('fuel', 2, '2026-10-07', 'قهوة')]),
   ];
-  const r = analyzeSpending({ months }, { today: '2026-11-02' });
+  const r = analyzeSpending({ months }, { today: '2026-11-24' });
   assert.equal(r.status, 'ok');
   const food = r.items.find((x) => x.id === 'food');
   assert.equal(food.overMonths, 2);
@@ -76,7 +76,7 @@ test('مخصص غير مستغل يُقترح خفضه دون احتسابه ت�
     month('2026-09', [tx('fuel', 20, '2026-09-05')]),
     month('2026-10', [tx('fuel', 24, '2026-10-05')]),
   ];
-  const fuel = analyzeSpending({ months }, { today: '2026-11-02' }).items.find((x) => x.id === 'fuel');
+  const fuel = analyzeSpending({ months }, { today: '2026-11-24' }).items.find((x) => x.id === 'fuel');
   assert.equal(fuel.status, 'underused');
   assert.equal(fuel.cut, 0);
   assert.equal(fuel.freed, 55); // 80 − 25 (أعلى صرف 24 مقرباً لأعلى 5)
@@ -92,7 +92,7 @@ test('الخفض المقترح لا يتجاوز ربع متوسط الصرف',
 test('المحرك يعمل محلياً ولا يغيّر البيانات', () => {
   const s = { months: [month('2026-10', [tx('food', 100, '2026-10-02')])] };
   const before = JSON.stringify(s);
-  analyzeSpending(s, { today: '2026-11-05' });
+  analyzeSpending(s, { today: '2026-11-25' });
   assert.equal(JSON.stringify(s), before);
   assert.equal(ruleEngine.local, true);
 });
@@ -102,12 +102,12 @@ test('الشهر الجاري الناقص لا يخفي تجاوز الشهر �
     month('2026-10', [tx('food', 110, '2026-10-02')]),
     month('2026-11', [tx('fuel', 10, '2026-11-02'), tx('food', 5, '2026-11-03')]),
   ];
-  const r = analyzeSpending({ months }, { today: '2026-11-05' });
+  const r = analyzeSpending({ months }, { today: '2026-11-25' });
   const food = r.items.find((x) => x.id === 'food');
   assert.equal(food.month, 'راتب شهر 2026-10', 'المرجع آخر شهر مكتمل');
   assert.equal(food.excess, 30);
   const months2 = [months[0], month('2026-11', [tx('food', 95, '2026-11-03')])];
-  const food2 = analyzeSpending({ months: months2 }, { today: '2026-11-05' }).items.find((x) => x.id === 'food');
+  const food2 = analyzeSpending({ months: months2 }, { today: '2026-11-25' }).items.find((x) => x.id === 'food');
   assert.equal(food2.month, 'راتب شهر 2026-11'); assert.equal(food2.current, true); assert.equal(food2.excess, 15);
   assert.match(food2.tips[0], /حتى الآن/);
 });
@@ -118,7 +118,7 @@ test('الملخص يستخدم آخر شهر مكتمل عند وجود شهر 
     month('2026-10', [tx('food', 110, '2026-10-02'), tx('rent', 120, '2026-10-01')]),
     month('2026-11', [tx('food', 10, '2026-11-02')]),
   ];
-  const r = analyzeSpending({ months }, { today: '2026-11-05' });
+  const r = analyzeSpending({ months }, { today: '2026-11-25' });
   assert.equal(r.summary.month, 'راتب شهر 2026-10');
   assert.equal(r.summary.current, false);
   assert.equal(r.summary.overCount, 1);
@@ -143,7 +143,7 @@ test('التصنيف: خمسة أنواع، اختيار المستخدم أول
 });
 
 test('صيغة التوصية: الملاحظة، التوصية، الأولوية، والشرح', () => {
-  const r = analyzeSpending({ months: [month('2026-10', [tx('food', 110, '2026-10-02')])] }, { today: '2026-11-05' });
+  const r = analyzeSpending({ months: [month('2026-10', [tx('food', 110, '2026-10-02')])] }, { today: '2026-11-25' });
   const f = r.items.find((x) => x.id === 'food');
   assert.match(f.observation, /تجاوزت مصروفات «الأكل والمطاعم» الميزانية المحددة بنسبة 37.5٪/);
   assert.match(f.recommendation, /بمقدار 20 ر.ع شهرياً/);
@@ -157,7 +157,7 @@ test('صيغة التوصية: الملاحظة، التوصية، الأولو�
 test('الأساسي: خفض لطيف محدود بـ 10٪، والاختياري حتى 35٪', () => {
   const cats2 = cats.map((c) => (c.id === 'food' ? { ...c, kind: 'essential' } : c.id === 'fuel' ? { ...c, kind: 'discretionary' } : c));
   const m = { ...month('2026-10', [tx('food', 110, '2026-10-02'), tx('fuel', 140, '2026-10-02')]), categories: cats2 };
-  const r = analyzeSpending({ months: [m] }, { today: '2026-11-05' });
+  const r = analyzeSpending({ months: [m] }, { today: '2026-11-25' });
   const food = r.items.find((x) => x.id === 'food');
   assert.equal(food.kind, 'essential'); assert.equal(food.cut, 10); // نصف 30 = 15، سقف 10٪ من 110 = 11 => 10
   assert.match(food.recommendation, /دون المساس بالاحتياجات الأساسية/);
@@ -173,7 +173,7 @@ test('لوحة المؤشرات: الالتزام بالميزانية واتج�
     month('2026-09', [tx('food', 75, '2026-09-02'), tx('rent', 120, '2026-09-01')]),
     month('2026-10', [tx('food', 110, '2026-10-02'), tx('rent', 120, '2026-10-01'), tx('fuel', 30, '2026-10-02')]),
   ];
-  const r = analyzeSpending({ months }, { today: '2026-11-05' });
+  const r = analyzeSpending({ months }, { today: '2026-11-25' });
   assert.equal(r.summary.adherence, 2 / 3, 'الإيجار والبنزين ضمن الميزانية، والأكل تجاوز');
   assert.equal(r.summary.monthTrend.change, 67.5); // 260 مقابل متوسط 192.5
   assert.ok(r.summary.review >= 1);
@@ -186,7 +186,7 @@ test('تصفية الشهر: تحليل شهر سابق محدد', () => {
     month('2026-09', [tx('food', 100, '2026-09-02')]),
     month('2026-10', [tx('food', 50, '2026-10-02')]),
   ];
-  const r = analyzeSpending({ months }, { today: '2026-11-05', refPeriod: '2026-09' });
+  const r = analyzeSpending({ months }, { today: '2026-11-25', refPeriod: '2026-09' });
   assert.equal(r.summary.period, '2026-09');
   assert.equal(r.items.find((x) => x.id === 'food').excess, 20);
   assert.deepEqual(r.availableMonths.map((m) => m.period), ['2026-10', '2026-09']);
@@ -195,7 +195,7 @@ test('تصفية الشهر: تحليل شهر سابق محدد', () => {
 test('محاكي التوفير: 10٪ ومبلغ مخصص دون تعديل البيانات', () => {
   const s = { months: [month('2026-10', [tx('food', 110, '2026-10-02'), tx('fuel', 90, '2026-10-02'), tx('rent', 120, '2026-10-01')])] };
   const before = JSON.stringify(s);
-  const r = analyzeSpending(s, { today: '2026-11-05' });
+  const r = analyzeSpending(s, { today: '2026-11-25' });
   const sim = simulateSavings(r, { pct: 10 });
   assert.equal(sim.base, 200, 'الإيجار الثابت مستثنى');
   assert.equal(sim.reduction, 20); assert.equal(sim.annual, 240);
@@ -211,7 +211,7 @@ test('محاكي التوفير: 10٪ ومبلغ مخصص دون تعديل ال
 test('صرف بلا مخصص: لا توفير مختلق، بل اقتراح مخصص', () => {
   const ecat = { id: 'emergency', name: 'طارئ', group: 'daily', budget: 0, account: 'x' };
   const m = (period, a) => ({ ...month(period, [tx('emergency', a, `${period}-03`)]), categories: [...cats, ecat] });
-  const r = analyzeSpending({ months: [m('2026-09', 12), m('2026-10', 7.5)] }, { today: '2026-11-05' });
+  const r = analyzeSpending({ months: [m('2026-09', 12), m('2026-10', 7.5)] }, { today: '2026-11-25' });
   const e = r.items.find((x) => x.id === 'emergency');
   assert.equal(e.cut, 0); assert.equal(e.excessPct, null); assert.equal(e.priority, 'medium');
   assert.match(e.observation, /دون مخصص/);

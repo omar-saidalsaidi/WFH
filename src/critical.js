@@ -5,6 +5,7 @@
 //   فالأسبوع الذي يمتد على شهرين أو سجلّين ماليين يُحسب كاملاً، وتغيير الشهر المعروض لا يصفّر الحساب.
 // - كل المبالغ بالبيسة (أعداد صحيحة) لتفادي أخطاء الكسور: 2.400 لا تُعد تجاوزاً و2.401 تُعد.
 import { toBaisa, txSignedB, isTransfer } from './finance.js';
+import { linkMatcher, successions, itemIn } from './links.js';
 
 export const CRIT_DEFAULTS = Object.freeze({ foodOn: true, foodPct: 3, foodItem: null, fuelOn: true, fuelLimit: 15, fuelItem: null, weekStart: 0, alertFx: false });
 export const WEEK_DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
@@ -63,12 +64,14 @@ export function itemName(store, id) {
 }
 
 // عمليات البند من كل الأشهر، بلا تكرار (عملية واحدة = معرّف واحد)، مع الشهر المالي الذي سُجلت فيه
+// البند يُتتبَّع بعد دمجه في بند آخر (links.js): عملياته القديمة والمنقولة، وعمليات الهدف من تاريخ الدمج
 export function itemTransactions(store, itemId) {
   const seen = new Map();
   if (!itemId) return [];
+  const hit = linkMatcher(store, itemId);
   for (const m of store.months) {
     for (const t of m.transactions) {
-      if (t.catId === itemId && !isTransfer(t) && typeof t.date === 'string' && !seen.has(t.id)) seen.set(t.id, { t, month: m });
+      if (hit(t) && !isTransfer(t) && typeof t.date === 'string' && !seen.has(t.id)) seen.set(t.id, { t, month: m });
     }
   }
   return [...seen.values()];
@@ -78,8 +81,9 @@ export function itemTransactions(store, itemId) {
 // وإلا الشهر الذي يطابق التاريخ التقويمي
 function foodBudgetFor(store, itemId, iso, dayTx) {
   const month = (dayTx.length ? dayTx[dayTx.length - 1].month : null) || store.months.find((m) => m.period === iso.slice(0, 7)) || null;
-  const c = month ? month.categories.find((x) => x.id === itemId) : null;
-  return { month, budgetB: c ? Math.max(0, toBaisa(c.budget)) : 0 };
+  // بعد الدمج: مخصص البند الذي دُمج فيه في ذلك الشهر
+  const c = month ? itemIn(month, store, itemId, successions(store)) : null;
+  return { month, budgetB: c ? Math.max(0, toBaisa(c.budget)) : 0, shownId: c ? c.id : itemId };
 }
 
 // حالة الأكل ليوم واحد
@@ -88,11 +92,11 @@ export function foodDay(store, cfg, iso, txs) {
   const all = txs || itemTransactions(store, itemId);
   const dayTx = all.filter((x) => x.t.date === iso);
   const spentB = dayTx.reduce((a, x) => a + txSignedB(x.t), 0);
-  const { month, budgetB } = foodBudgetFor(store, itemId, iso, dayTx);
+  const { month, budgetB, shownId } = foodBudgetFor(store, itemId, iso, dayTx);
   const limitB = Math.round((budgetB * cfg.foodPct) / 100);
   const over = budgetB > 0 && spentB > limitB; // المخصص صفر: لا يمكن حساب النسبة، فلا تنبيه
   return {
-    kind: 'food', itemId, date: iso, count: dayTx.length, monthId: month ? month.id : null,
+    kind: 'food', itemId: shownId, date: iso, count: dayTx.length, monthId: month ? month.id : null,
     spent: spentB / 1000, budget: budgetB / 1000, limit: limitB / 1000, pctLimit: cfg.foodPct,
     pct: budgetB > 0 ? (spentB / budgetB) * 100 : null, excess: over ? (spentB - limitB) / 1000 : 0, over, zeroBudget: budgetB === 0,
   };
@@ -109,7 +113,8 @@ export function fuelWeek(store, cfg, iso, txs) {
   const over = spentB > limitB;
   const last = wk.reduce((a, x) => (!a || x.t.date >= a.t.date ? x : a), null);
   const month = (last && last.month) || store.months.find((m) => m.period === iso.slice(0, 7)) || null;
-  return { kind: 'fuel', itemId, start, end, count: wk.length, monthId: month ? month.id : null, spent: spentB / 1000, limit: limitB / 1000, excess: over ? (spentB - limitB) / 1000 : 0, over };
+  const shown = month ? itemIn(month, store, itemId, successions(store)) : null;
+  return { kind: 'fuel', itemId: shown ? shown.id : itemId, start, end, count: wk.length, monthId: month ? month.id : null, spent: spentB / 1000, limit: limitB / 1000, excess: over ? (spentB - limitB) / 1000 : 0, over };
 }
 
 const f3 = (n) => new Intl.NumberFormat('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 3 }).format(n);

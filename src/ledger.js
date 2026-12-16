@@ -12,6 +12,14 @@ const fromB = (b) => b / 1000;
 const hasItem = (month, id) => month.categories.some((c) => c.id === id);
 const itemOf = (month, id) => month.categories.find((c) => c.id === id);
 const fail = (month, note) => ({ month, ok: false, note });
+const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+// يُسجَّل على البند الهدف أن «src» آل إليه من تاريخ at (لتتبع الديون والأهداف والتنبيهات والتحليل؛ انظر links.js)
+// وما كان قد دُمج في «src» سابقاً ينتقل معه إلى الهدف من تاريخ هذا الدمج (حتى لا تنقطع السلسلة بحذف src)
+const withMerged = (c, src, at) => {
+  const add = [{ id: src.id, name: src.name, at }, ...(src.mergedFrom || []).map((e) => ({ ...e, at: e.at > at ? e.at : at }))].filter((e) => e.id !== c.id);
+  const ids = new Set(add.map((e) => e.id));
+  return { ...c, mergedFrom: [...(c.mergedFrom || []).filter((e) => !ids.has(e.id)), ...add] };
+};
 
 // تعديل عملية (المبلغ، البند، التاريخ، الملاحظة، النوع) مع الاحتفاظ بمعرّفها
 export function editTx(month, id, patch, now = Date.now()) {
@@ -51,7 +59,7 @@ export function moveItemTxs(month, fromId, toId) {
 }
 
 // حذف بند له عمليات: move (نقلها إلى بند آخر ثم حذف البند) · archive (أرشفته وتبقى عملياته محسوبة) · purge (حذف البند وعملياته بعد تأكيد صريح)
-export function deleteItem(month, id, mode, targetId) {
+export function deleteItem(month, id, mode, targetId, at = localDay()) {
   if (!hasItem(month, id)) return fail(month, 'البند غير موجود.');
   const count = month.transactions.filter((t) => t.catId === id).length;
   const drop = (m) => ({ ...m, categories: m.categories.filter((c) => c.id !== id) });
@@ -60,20 +68,22 @@ export function deleteItem(month, id, mode, targetId) {
   if (mode === 'move') {
     const r = moveItemTxs(month, id, targetId);
     if (!r.ok) return r;
-    return { month: drop(r.month), ok: true, count, mode };
+    const src = itemOf(month, id);
+    const m2 = drop(r.month);
+    return { month: { ...m2, categories: m2.categories.map((c) => (c.id === targetId ? withMerged(c, src, at) : c)) }, ok: true, count, mode };
   }
   if (mode === 'purge') return { month: { ...drop(month), transactions: month.transactions.filter((t) => t.catId !== id) }, ok: true, count, mode };
   return fail(month, 'اختر طريقة التعامل مع عمليات البند.');
 }
 
 // دمج بند في آخر: تنتقل العمليات والمخصص (المصدر غير المؤرشف) إلى الهدف، ثم يُحذف المصدر
-export function mergeItems(month, srcId, dstId) {
+export function mergeItems(month, srcId, dstId, at = localDay()) {
   const src = itemOf(month, srcId), dst = itemOf(month, dstId);
   if (!src || !dst || srcId === dstId) return fail(month, 'اختر بندين مختلفين.');
   const r = moveItemTxs(month, srcId, dstId);
   const budget = fromB(toBaisa(dst.budget) + (src.archived ? 0 : toBaisa(src.budget)));
   return {
-    month: { ...r.month, categories: r.month.categories.filter((c) => c.id !== srcId).map((c) => (c.id === dstId ? { ...c, budget } : c)) },
+    month: { ...r.month, categories: r.month.categories.filter((c) => c.id !== srcId).map((c) => (c.id === dstId ? withMerged({ ...c, budget }, src, at) : c)) },
     ok: true, count: r.count,
   };
 }

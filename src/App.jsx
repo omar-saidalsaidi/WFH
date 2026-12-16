@@ -24,6 +24,7 @@ import { PlanActualTable, AnnualView, ToolsTab } from './features.jsx';
 import { MonthReport, AnnualReport, annualText } from './reports.jsx';
 import { applySectionOp } from './sections.js';
 import { editTx, deleteItem as deleteItemOp, mergeItems, moveBudget, assignOrphans, moveTxToMonth } from './ledger.js';
+import { linksTo } from './links.js';
 import { entryFor, pushAudit, undoEntry, markUndone } from './audit.js';
 import { ManageSectionsSheet, SectionRenameSheet } from './sectionsView.jsx';
 import { ColorPicker } from './colorView.jsx';
@@ -206,9 +207,9 @@ export default function App() {
     editTx: (id, patch, label) => change(label || 'تعديل عملية', (m) => editTx(m, id, patch)),
     deleteItem: (id, mode, targetId, label) => {
       if (mode === 'purge') saveSnapshot(store, 'قبل حذف بند مع عملياته');
-      return change(label, (m) => deleteItemOp(m, id, mode, targetId));
+      return change(label, (m) => deleteItemOp(m, id, mode, targetId, todayISO()));
     },
-    mergeItems: (src, dst, label) => change(label, (m) => mergeItems(m, src, dst)),
+    mergeItems: (src, dst, label) => change(label, (m) => mergeItems(m, src, dst, todayISO())),
     moveBudget: (from, to, amount, label) => change(label, (m) => moveBudget(m, from, to, amount)),
     assignOrphans: (to, label) => change(label, (m) => assignOrphans(m, to)),
     moveTxToMonth: (txId, toMonthId) => {
@@ -228,8 +229,6 @@ export default function App() {
       return change(label, (m) => ({ ok: !!c, month: { ...m, categories: m.categories.map((x) => (x.id === id ? { ...x, ...patch } : x)) } }));
     },
     addCat: (c) => setState((s) => ({ ...s, categories: [...s.categories, c] })),
-    // حذف البند لا يمسح مصروفاته المسجلة، فتبقى ضمن المصروف الفعلي
-    delCat: (id) => setState((s) => ({ ...s, categories: s.categories.filter((c) => c.id !== id) })),
     // عمليات الفئات: تُطبَّق على الشهر الحالي فقط أو عليه وعلى الأشهر اللاحقة، ولا تمس الأشهر السابقة
     sectionOp: (op, scope) => { const r = applySectionOp(store, op, scope); setStore(r.store); return r; },
     renameCards: (names) => setState((s) => ({ ...s, cards: s.cards.map((x) => (names[x.id] ? { ...x, name: names[x.id] } : x)) })),
@@ -497,6 +496,7 @@ function HomeTab({ data, store, month, act, notify, openSheet, critByItem = {}, 
         <ItemSheet item={editor.item} defaults={editor.defaults} onClose={() => setEditor(null)} onDelete={removeItem}
           startDelete={!!editor.del} txCount={editor.item ? paysOf(editor.item.id) : 0}
           others={data.allCats.filter((c) => !c.archived && c.id !== editor.item?.id)}
+          links={editor.item ? linksTo(store, editor.item.id, store.settings.critical || {}) : []}
           onItemOp={(op) => {
             const c = editor.item;
             const target = data.allCats.find((x) => x.id === op.target);
@@ -876,7 +876,7 @@ function ManageCardsSheet({ cards, onSave, onClose }) {
 
 // نافذة تعديل / إضافة بند
 // حذف بند له عمليات: لا تختفي عملياته دون معالجة صريحة
-function DeleteItemPanel({ item, txCount, others, onOp, onCancel }) {
+function DeleteItemPanel({ item, txCount, others, onOp, onCancel, links = [] }) {
   const [mode, setMode] = useState('move');
   const [target, setTarget] = useState('');
   const [sure, setSure] = useState(false);
@@ -903,6 +903,7 @@ function DeleteItemPanel({ item, txCount, others, onOp, onCancel }) {
           {others.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
       )}
+      {mode === 'move' && <LinksNote links={links} />}
       {opt('archive', 'أرشفة البند', 'يختفي من القوائم، وتبقى عملياته محسوبة وظاهرة في السجل وفي «فحص سلامة البيانات».')}
       {opt('purge', 'حذف البند وعملياته نهائياً', 'يُنقص صافي المصروفات بمجموع هذه العمليات. تُؤخذ نسخة تلقائية قبل الحذف.')}
       {mode === 'purge' && (
@@ -921,7 +922,13 @@ function DeleteItemPanel({ item, txCount, others, onOp, onCancel }) {
 }
 
 // دمج البند في آخر، ونقل جزء من مخصصه (إجمالي المخصصات لا يتغير)
-function ItemTools({ item, others, onOp, err, setErr }) {
+// ما يرتبط بالبند (دين، هدف، تنبيه حرج): يتبع الربط البند الهدف تلقائياً من تاريخ الدمج
+function LinksNote({ links }) {
+  if (!links.length) return null;
+  return <p id="item-links-note" className="rounded-lg bg-warn/10 px-2.5 py-1.5 text-[11px] font-bold text-warn">مرتبط بـ: {links.join('، ')}. يبقى ما سُجّل عليه محسوباً، ويتبع الربط البند الهدف من اليوم.</p>;
+}
+
+function ItemTools({ item, others, onOp, err, setErr, links = [] }) {
   const [mt, setMt] = useState('');
   const [bt, setBt] = useState('');
   const [amt, setAmt] = useState('');
@@ -937,6 +944,7 @@ function ItemTools({ item, others, onOp, err, setErr }) {
           <button type="button" onClick={() => (mt ? onOp({ type: 'merge', target: mt }) : setErr('اختر البند الهدف.'))} className="h-12 shrink-0 rounded-2xl bg-accent px-4 text-sm font-bold text-white">دمج</button>
         </div>
         <p className="text-[11px] text-muted">تنتقل العمليات ومخصص هذا البند إلى البند الهدف، ثم يُحذف هذا البند.</p>
+        <LinksNote links={links} />
       </div>
       <div className="flex flex-col gap-1.5">
         <label htmlFor="budget-target" className="text-xs font-bold text-muted">نقل جزء من المخصص ({fmtShort(item.budget)} ر.ع) إلى:</label>
@@ -954,7 +962,7 @@ function ItemTools({ item, others, onOp, err, setErr }) {
   );
 }
 
-function ItemSheet({ item, defaults, onSave, onDelete, onClose, startDelete = false, txCount = 0, others = [], onItemOp }) {
+function ItemSheet({ item, defaults, onSave, onDelete, onClose, startDelete = false, txCount = 0, others = [], onItemOp, links = [] }) {
   const [delPanel, setDelPanel] = useState(startDelete && txCount > 0);
   const [tools, setTools] = useState(false);
   const [opErr, setOpErr] = useState('');
@@ -995,7 +1003,7 @@ function ItemSheet({ item, defaults, onSave, onDelete, onClose, startDelete = fa
           )}
           <button type="button" onClick={onClose} aria-label="إغلاق" className="grid h-10 w-10 place-items-center rounded-full bg-surface2 text-muted"><X size={20} /></button>
         </div>
-        {item && delPanel && txCount > 0 && <DeleteItemPanel item={item} txCount={txCount} others={others} onOp={onItemOp} onCancel={() => setDelPanel(false)} />}
+        {item && delPanel && txCount > 0 && <DeleteItemPanel item={item} txCount={txCount} others={others} links={links} onOp={onItemOp} onCancel={() => setDelPanel(false)} />}
         <div className="flex flex-col gap-1.5">
           <label htmlFor="i-name" className="text-sm font-bold text-muted">اسم البند</label>
           <input id="i-name" value={name} onChange={(e) => { setName(e.target.value); setErr(''); }} className="input" placeholder="مثال: هدايا" />
@@ -1050,7 +1058,7 @@ function ItemSheet({ item, defaults, onSave, onDelete, onClose, startDelete = fa
             <button type="button" onClick={() => setTools(!tools)} aria-expanded={tools} className="flex h-11 w-full items-center justify-between px-3 text-sm font-bold text-accent">
               دمج البند أو نقل جزء من مخصصه<ChevronDown size={16} className={tools ? 'rotate-180' : ''} />
             </button>
-            {tools && <ItemTools item={item} others={others} onOp={(op) => { const r = onItemOp(op); if (r && !r.ok) setOpErr(r.note); return r; }} err={opErr} setErr={setOpErr} />}
+            {tools && <ItemTools item={item} others={others} links={links} onOp={(op) => { const r = onItemOp(op); if (r && !r.ok) setOpErr(r.note); return r; }} err={opErr} setErr={setOpErr} />}
           </div>
         )}
         {err && <p className="text-sm font-bold text-bad" role="alert">{err}</p>}

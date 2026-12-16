@@ -1,4 +1,5 @@
 // الميزات المالية: التوقع، التنبيهات، التحليل السنوي، الديون، الأهداف، السيناريوهات، النسخ الاحتياطي، التقارير
+import { itemIn } from './links.js';
 import React, { useMemo, useRef, useState } from 'react';
 import {
   TrendingUp, TrendingDown, BellRing, CircleAlert, CalendarClock, HandCoins, Target, FlaskConical, DatabaseBackup,
@@ -300,13 +301,13 @@ function Debts({ store, month, act, notify }) {
       )}
       {debts.map((d) => {
         const st = debtStatus(d, store, today);
-        const linked = month.categories.find((c) => c.id === d.linkedCatId);
+        const linked = d.linkedCatId ? itemIn(month, store, d.linkedCatId) : null; // يتبع البند بعد دمجه
         return (
           <Card key={d.id} className="flex flex-col gap-3 p-4">
             <div className="flex items-start gap-2">
               <div className="min-w-0 flex-1">
                 <p className="font-extrabold">{d.name}</p>
-                <p className="text-xs text-muted">القسط {fmtShort(d.installment)} ر.ع{d.dueDay ? ` · يوم ${d.dueDay} من كل شهر` : ''}{linked ? ` · مرتبط ببند «${linked.name}»` : ''}</p>
+                <p className="text-xs text-muted">القسط {fmtShort(d.installment)} ر.ع{d.dueDay ? ` · يوم ${d.dueDay} من كل شهر` : ''}{linked ? ` · مرتبط ببند «${linked.name}»${linked.id !== d.linkedCatId ? ' (بعد الدمج)' : ''}` : d.linkedCatId ? ' · البند المرتبط محذوف: راجع «فحص سلامة البيانات»' : ''}</p>
               </div>
               <button onClick={() => setEdit(d)} aria-label={`تعديل ${d.name}`} className="grid h-9 w-9 place-items-center rounded-lg text-muted hover:bg-surface2"><Pencil size={15} /></button>
             </div>

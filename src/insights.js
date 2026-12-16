@@ -3,6 +3,8 @@
 // المحرك منفصل عن الواجهة: أي محرك آخر (مثل نموذج ذكاء اصطناعي بموافقة صريحة من المستخدم)
 // يكفي أن ينفّذ الواجهة نفسها: { id, label, local, analyze(store, ctx) => Report }.
 import { r3, periodOf, monthSummary, addMonths, sumOMR, toBaisa, isFundItem, isTransfer, txSignedB } from './finance.js';
+import { cyclePeriodOf } from './schedule.js';
+import { successions, finalId } from './links.js';
 import { sectionKind } from './sections.js';
 
 const RULES = {
@@ -58,30 +60,44 @@ export const ruleEngine = {
   local: true,
   analyze(store, ctx = {}) {
     // تصفية الشهر: تحليل شهر مكتمل محدد كأنه آخر شهر (ما بعده يُستبعد)
-    const curP = ctx.refPeriod ? addMonths(ctx.refPeriod, 1) : periodOf(ctx.today);
+    // الدورة الجارية تُحدَّد بدورة الراتب (23 ← 22) لا بالشهر الميلادي: يوم 16 ديسمبر ما زال ضمن «راتب نوفمبر»،
+    // فلا تُعامل دورة لم تنتهِ كأنها مكتملة (كان ذلك يُنتج اتجاهات وتجاوزات مكتملة خاطئة).
+    const curP = ctx.refPeriod ? addMonths(ctx.refPeriod, 1) : cyclePeriodOf(ctx.today, store.settings || {});
     const months = store.months
       .filter((m) => m.period <= curP && m.transactions.length > 0 && (!ctx.refPeriod || m.period <= ctx.refPeriod))
       .sort((a, b) => (a.period < b.period ? -1 : a.period > b.period ? 1 : 0));
-    const available = store.months.filter((m) => m.transactions.length > 0 && m.period <= periodOf(ctx.today)).map((m) => ({ period: m.period, label: m.label })).sort((a, b) => (a.period < b.period ? 1 : -1));
+    const available = store.months.filter((m) => m.transactions.length > 0 && m.period <= curP).map((m) => ({ period: m.period, label: m.label })).sort((a, b) => (a.period < b.period ? 1 : -1));
     if (!months.length) {
       return { status: 'empty', engine: this.id, availableMonths: available, message: 'لا توجد مصروفات مسجلة بعد، لذلك لا يمكن تحليل سلوك الإنفاق. سجّل مصروفاتك لبضعة أسابيع ثم حدّث التحليل.' };
     }
     const completed = months.filter((m) => m.period < curP);
     const hasCurrent = months.some((m) => m.period === curP);
 
-    // تجميع كل بند عبر الأشهر بمعرّفه الثابت
+    // تجميع كل بند عبر الأشهر بمعرّفه الثابت؛ والبند المدموج في آخر يُجمع تاريخه مع البند الذي آل إليه،
+    // فلا يظهر الدمج أو الحذف مع النقل كارتفاع مفاجئ في البند الهدف.
+    // المخطط والمدفوع لكل بند من monthSummary نفسه (المصدر الوحيد): المؤرشف مخصصه بقدر ما صُرف منه.
+    const succ = successions(store);
+    const fid = (id) => finalId(id, succ);
     const items = new Map();
     months.forEach((m) => {
       const secs = Object.fromEntries(m.sections.map((s) => [s.id, s]));
-      const paidBy = {}, notesBy = {}, countBy = {};
+      const sm = monthSummary(m, null);
+      const inItems = new Set(sm.items.map((i) => i.id));
+      const paidBy = {}, plannedBy = {}, notesBy = {}, countBy = {};
+      for (const i of sm.items) {
+        const k = fid(i.id);
+        plannedBy[k] = (plannedBy[k] || 0) + toBaisa(i.planned);
+        paidBy[k] = (paidBy[k] || 0) + toBaisa(i.paid);
+      }
       for (const t of m.transactions) {
         if (isTransfer(t)) continue; // التحويل الداخلي ليس صرفاً
-        paidBy[t.catId] = (paidBy[t.catId] || 0) + txSignedB(t);
-        countBy[t.catId] = (countBy[t.catId] || 0) + 1;
+        const k = fid(t.catId);
+        if (!inItems.has(t.catId)) paidBy[k] = (paidBy[k] || 0) + txSignedB(t); // عمليات بند محذوف (ليست ضمن البنود)
+        countBy[k] = (countBy[k] || 0) + 1;
         const n = (t.note || '').trim();
-        if (n) { notesBy[t.catId] = notesBy[t.catId] || {}; const o = (notesBy[t.catId][n] = notesBy[t.catId][n] || { count: 0, total: 0, amounts: [] }); o.count++; o.total += t.amount; o.amounts.push(t.amount); }
+        if (n) { notesBy[k] = notesBy[k] || {}; const o = (notesBy[k][n] = notesBy[k][n] || { count: 0, total: 0, amounts: [] }); o.count++; o.total += t.amount; o.amounts.push(t.amount); }
       }
-      const ids = new Set([...m.categories.map((c) => c.id), ...Object.keys(paidBy)]);
+      const ids = new Set([...Object.keys(plannedBy), ...Object.keys(paidBy)]);
       for (const id of ids) {
         const c = m.categories.find((x) => x.id === id);
         const it = items.get(id) || { id, rows: [], notes: {} };
@@ -90,11 +106,18 @@ export const ruleEngine = {
           const cls = classifyItem(c, sec);
           it.name = c.name; it.section = sec ? sec.name : ''; it.sectionId = c.group; it.kind = cls.kind; it.autoClass = cls.auto;
         } else if (!it.name) { it.name = 'بند محذوف'; it.kind = 'flexible'; it.autoClass = true; it.section = ''; it.sectionId = null; }
-        it.rows.push({ period: m.period, label: m.label, current: m.period === curP, planned: c ? r3(c.budget) : 0, paid: (paidBy[id] || 0) / 1000, count: countBy[id] || 0 });
+        it.rows.push({ period: m.period, label: m.label, current: m.period === curP, planned: (plannedBy[id] || 0) / 1000, paid: (paidBy[id] || 0) / 1000, count: countBy[id] || 0 });
         for (const [n, o] of Object.entries(notesBy[id] || {})) { const a = (it.notes[n] = it.notes[n] || { count: 0, total: 0, amounts: [] }); a.count += o.count; a.total += o.total; a.amounts.push(...o.amounts); }
         items.set(id, it);
       }
     });
+    // اسم البند وتصنيفه من أحدث شهر يظهر فيه (بعد إعادة التسمية أو الدمج)
+    for (const it of items.values()) {
+      for (let i = store.months.length - 1; i >= 0; i--) {
+        const c = store.months[i].categories.find((x) => x.id === it.id);
+        if (c) { it.name = c.name; break; }
+      }
+    }
 
     const out = [];
     for (const it of items.values()) {

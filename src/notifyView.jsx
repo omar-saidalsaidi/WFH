@@ -17,9 +17,10 @@ export function useNotifications(store, today) {
   const current = currentCycle(store, `${today.y}-${pad(today.m)}-${pad(today.d)}`);
   const { spendLimit, payDay, payShift, holidays, critical, safeBalance } = store.settings;
   const conditions = useMemo(
-    () => computeConditions({ months: current ? [current] : [], debts: store.debts, goals: [], settings: { spendLimit, payDay, payShift, holidays, safeBalance } }, today),
+    // كل الأشهر: رصيد الدين يُحسب من كل مدفوعاته، وروابط البنود المدموجة تُتابَع عبر الأشهر (الحساب نفسه على الدورة الجارية فقط)
+    () => computeConditions({ months: store.months, debts: store.debts, goals: store.goals, settings: { spendLimit, payDay, payShift, holidays, safeBalance, critical } }, today),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [current, store.debts, spendLimit, payDay, payShift, holidays, safeBalance, today.y, today.m, today.d],
+    [current, store.months, store.debts, store.goals, spendLimit, payDay, payShift, holidays, safeBalance, critical, today.y, today.m, today.d],
   );
   // الحرجة: عمليات الأكل والبنزين من كل الأشهر (الأسبوع قد يمتد على شهرين)
   const crit = useMemo(

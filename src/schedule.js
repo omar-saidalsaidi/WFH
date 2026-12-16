@@ -80,6 +80,17 @@ export function cyclePeriodOf(isoDate, x) {
   const b = shift(t.y, t.m, -1);
   return p(b.y, b.m);
 }
+// تاريخ استحقاق يوم شهري (مثل قسط يوم 5) داخل دورة راتب: يوم 5 في دورة نوفمبر (23 نوفمبر – 22 ديسمبر) = 5 ديسمبر
+export function dueInCycle(period, dueDay, x) {
+  const r = cycleRange(period, x);
+  const [y, m] = period.split('-').map(Number);
+  const a = iso(payDateIn(y, m, dueDay));
+  if (a >= r.start && a <= r.end) return a;
+  const n = shift(y, m, 1);
+  const b = iso(payDateIn(n.y, n.m, dueDay));
+  if (b >= r.start && b <= r.end) return b;
+  return a < r.start ? b : a;
+}
 // أول وآخر تاريخ مسموح لعمليات سجل راتب: يشمل الشهر الميلادي ودورة الراتب معاً (لا يرفض بيانات سابقة)
 export function allowedRange(period, x) {
   const r = cycleRange(period, x);

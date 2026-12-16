@@ -8,6 +8,7 @@ import { monthSummary, cycleOpts, checkSummary, pct2, txType, TX_TYPES } from '.
 import { monthHealth } from './ledger.js';
 import { cycleRange } from './schedule.js';
 import { loadAudit } from './audit.js';
+import { storeHealth } from './integrity.js';
 
 const when = (ms) => (ms ? new Date(ms).toLocaleString('ar-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' }) : 'غير معروف');
 
@@ -20,6 +21,17 @@ export function DataHealth({ store, month, act, notify }) {
   const live = month.categories.filter((c) => !c.archived);
   const [orphanTo, setOrphanTo] = useState('');
   const [askDel, setAskDel] = useState(null);
+  // كل الدورات والروابط (يُحسب عند فتح هذه الأداة فقط)
+  const all = useMemo(() => storeHealth(store, todayISO()), [store]);
+  const [relink, setRelink] = useState({});
+  const doRelink = (l) => {
+    const to = relink[l.kind + l.ownerId];
+    if (!to) return notify('اختر البند الجديد أولاً.');
+    if (l.kind === 'debt') act.saveDebt({ ...store.debts.find((d) => d.id === l.ownerId), linkedCatId: to });
+    else if (l.kind === 'goal') act.saveGoal({ ...store.goals.find((g) => g.id === l.ownerId), linkedCatId: to });
+    else act.setSettings({ critical: { ...store.settings.critical, [l.kind === 'food' ? 'foodItem' : 'fuelItem']: to } });
+    notify(`رُبط ${l.label} بـ«${names[to]}»`);
+  };
   // الدورة التي يقع فيها تاريخ عملية خارج نطاق هذه الدورة (إن وُجد سجلها)
   const homeOf = (date) => store.months.find((m) => m.id !== month.id && m.period && (() => { const r = cycleRange(m.period, store.settings); return date >= r.start && date <= r.end; })());
 
@@ -53,6 +65,37 @@ export function DataHealth({ store, month, act, notify }) {
       <Card className={`flex items-center gap-2 p-4 text-sm font-bold ${bad.length ? 'text-bad' : 'text-good'}`} id="health-status">
         {bad.length ? <TriangleAlert size={18} /> : <CircleCheck size={18} />}
         {bad.length ? `عدم تطابق في: ${bad.join('، ')}` : `كل المعادلات متطابقة (${issues ? `${issues} ملاحظة للمراجعة أدناه` : 'لا ملاحظات'})`}
+      </Card>
+
+      <Card className="flex flex-col gap-2 p-4" id="health-all">
+        <p className="font-extrabold">كل دورات الراتب والروابط <span className={`text-xs ${all.ok ? 'text-good' : 'text-bad'}`}>{all.ok ? '· سليمة' : '· تحتاج مراجعة'}</span></p>
+        <p className="text-xs text-muted">تُطبَّق المعادلات نفسها على كل دورة محفوظة. «روابط معلّقة»: دين أو هدف أو تنبيه حرج مرتبط ببند لم يعد موجوداً في الدورة الجارية (الدمج يُتابَع تلقائياً ولا يظهر هنا).</p>
+        {all.links.map((l) => (
+          <div key={l.kind + l.ownerId} className="flex flex-col gap-1.5 rounded-xl border border-bad/30 bg-bad/5 p-2 text-[13px]">
+            <span><b>{l.label}</b> مرتبط ببند {l.archived ? 'مؤرشف' : 'محذوف'}. ما سُجّل عليه سابقاً يبقى محسوباً.</span>
+            <div className="flex gap-2">
+              <select value={relink[l.kind + l.ownerId] || ''} onChange={(e) => setRelink({ ...relink, [l.kind + l.ownerId]: e.target.value })} className="input min-w-0 flex-1" aria-label={`البند الجديد لـ${l.label}`}>
+                <option value="">اختر البند…</option>
+                {live.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+              <button onClick={() => doRelink(l)} className="h-12 shrink-0 rounded-2xl bg-accent px-4 text-sm font-bold text-white">ربط</button>
+            </div>
+          </div>
+        ))}
+        <div className="flex flex-col divide-y divide-line text-[12px]">
+          {all.months.map((m) => {
+            const bad = m.mismatches.length + m.orphans;
+            const notes = m.archived + m.outside + m.similar;
+            return (
+              <div key={m.id} className="flex items-center gap-2 py-1.5" data-month={m.period}>
+                <span className="min-w-0 flex-1"><b>{m.label}</b><span className="block text-[10px] text-muted">المصروفات <span className="num">{fmt3(m.paid)}</span> · الرصيد <span className="num" dir="ltr">{fmt3(m.balance)}</span></span></span>
+                <span className={`shrink-0 font-bold ${bad ? 'text-bad' : notes ? 'text-warn' : 'text-good'}`}>
+                  {bad ? `${m.mismatches.length ? 'عدم تطابق' : ''}${m.mismatches.length && m.orphans ? ' · ' : ''}${m.orphans ? `${m.orphans} بلا بند` : ''}` : notes ? `${notes} للمراجعة` : 'سليمة'}
+                </span>
+              </div>
+            );
+          })}
+        </div>
       </Card>
 
       <Card className="p-4">

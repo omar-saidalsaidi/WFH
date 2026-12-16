@@ -7,6 +7,7 @@
 // يُحفظ في مفتاح مستقل عن البيانات المالية، وبحد أقصى للسجل.
 import { monthAlerts, monthSummary, spendWarning, currentCycle, checkSummary, txType } from './finance.js';
 import { salaryCountdown, cycleRange } from './schedule.js';
+import { danglingLinks } from './integrity.js';
 
 export const NOTIF_KEY = 'salary-tracker-omr-notifications';
 export const MAX_ITEMS = 60;
@@ -74,6 +75,14 @@ export function computeConditions(store, today) {
     for (const [a, b] of findDuplicates(month)) {
       const name = month.categories.find((c) => c.id === b.catId)?.name || 'تحويل داخلي';
       out.push({ key: `dup:${period}:${a.id}:${b.id}`, kind: 'dup', level: 'warn', title: 'عملية مكررة محتملة', desc: `«${name}» ${f3(b.amount)} ر.ع بتاريخ ${arDate(b.date)} سُجّلت مرتين متتاليتين. احذف المكررة من «السجل» إن لم تكن مقصودة.` });
+    }
+    // سلامة البيانات بعد تعديل البنود: عمليات بلا بند في الدورة الجارية، وروابط معلّقة (دين/هدف/تنبيه حرج على بند محذوف)
+    const known = new Set(month.categories.map((c) => c.id));
+    const orphans = month.transactions.filter((t) => txType(t) !== 'transfer' && !known.has(t.catId)).length;
+    const links = danglingLinks(store, iso);
+    if (orphans || links.length) {
+      const parts = [orphans ? `${orphans} عملية بلا بند` : '', ...links.map((l) => `${l.label} مرتبط ببند ${l.archived ? 'مؤرشف' : 'محذوف'}`)].filter(Boolean);
+      out.push({ key: `integrity:${period}:${orphans}:${links.map((l) => l.kind + l.ownerId).join(',')}`, kind: 'integrity', level: 'warn', title: 'بيانات تحتاج مراجعة بعد تعديل البنود', desc: `${parts.join('، ')}. راجعها من «الأدوات ← فحص سلامة البيانات». لم يُغيَّر شيء.` });
     }
     const bad = checkSummary(s);
     if (bad.length) out.push({ key: `mismatch:${period}`, kind: 'mismatch', level: 'bad', title: 'عدم تطابق في المؤشرات المالية', desc: `تعذّر التحقق من: ${bad.join('، ')}. لم تُعدَّل أي بيانات.` });
