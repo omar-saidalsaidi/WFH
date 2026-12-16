@@ -74,14 +74,17 @@ test('الهدف: السحب من بند الادخار يُنقص المدخر'
   assert.equal(goalStatus(st.goals[0], st, '2026-11-30').saved, 30.3, 'بالبيسة وبلا أخطاء فاصلة عائمة');
 });
 
-test('الدين يتبع البند بعد دمجه: مدفوعات المصدر القديمة والجديدة على الهدف تُحتسب، ومصروفات الهدف السابقة لا', () => {
+test('الدمج لا ينقل ربط الدين إلى البند الهدف: المنقول يحتفظ بطبيعته، ومصروفات الهدف لا تصبح سداداً', () => {
+  // متطلب المستخدم (ديسمبر 2026): الدمج إجراء تصنيفي لا يغيّر الطبيعة المحاسبية
   const oct = month('oct', '2026-10', [tx('loan', 50, '2026-10-25'), tx('rent', 120, '2026-10-24')]);
   let nov = month('nov', '2026-11', [tx('rent', 120, '2026-11-24'), tx('loan', 50, '2026-11-25')]);
-  nov = mergeItems(nov, 'loan', 'rent', '2026-11-26').month; // خطأ مستخدم محتمل أو دمج مقصود
+  const debts = [{ id: 'd1', name: 'قرض', opening: 500, asOf: '2026-10-01', installment: 50, dueDay: 5, linkedCatId: 'loan', payments: [] }];
+  nov = mergeItems(nov, 'loan', 'rent', '2026-11-26', { loan: { debtId: 'd1' } }).month;
   nov.transactions.push(tx('rent', 50, '2026-11-30'));
-  const st = store([oct, nov], { debts: [{ id: 'd1', name: 'قرض', opening: 500, asOf: '2026-10-01', installment: 50, dueDay: 5, linkedCatId: 'loan', payments: [] }] });
-  // أكتوبر 50 (البند الأصلي) + نوفمبر 50 (منقولة من البند) + 50 بعد الدمج على البند الهدف = 150؛ والإيجار 120 قبل الدمج لا يُحتسب
-  assert.equal(debtStatus(st.debts[0], st, '2026-12-01').paidTotal, 150);
+  const st = store([oct, nov], { debts });
+  // محسوب يدوياً: 50 (أكتوبر على بند القسط) + 50 (نوفمبر، نُقلت مختومة بالدين) = 100. الإيجار 120 و120 و50 ليست سداداً.
+  assert.equal(debtStatus(st.debts[0], st, '2026-12-01').paidTotal, 100);
+  assert.equal(nov.transactions.find((t) => t.amount === 50 && t.date === '2026-11-25').debtId, 'd1', 'ختم الارتباط عند النقل');
 });
 
 // ---------- (3) مواعيد الاستحقاق تُحسب بالشهر الميلادي لا بدورة الراتب ----------
@@ -95,14 +98,13 @@ test('موعد الاستحقاق داخل الدورة: يوم 5 في دورة 
 });
 
 // ---------- (4) تنبيه الأكل الحرج يفقد العمليات بعد دمج البند ----------
-test('تنبيه الأكل: بعد دمج بند الأكل في بند آخر تبقى عمليات اليوم محسوبة', () => {
+test('تنبيه الأكل: الدمج لا يجعل مصروفات البند الهدف أكلاً، والعمليات المنقولة من بند الأكل تبقى محسوبة', () => {
   let nov = month('nov', '2026-11', [tx('food', 3, '2026-11-25')]);
   nov = mergeItems(nov, 'food', 'rest', '2026-11-25').month;
   nov.transactions.push(tx('rest', 1, '2026-11-25'));
   const st = store([nov]);
-  const cfg = normalizeCritical({ foodItem: 'food' });
-  const d = foodDay(st, cfg, '2026-11-25');
-  assert.equal(d.spent, 4);
+  const d = foodDay(st, normalizeCritical({ foodItem: 'food' }), '2026-11-25');
+  assert.equal(d.spent, 3, 'محسوب يدوياً: 3 (المنقولة من الأكل)، والمطاعم 1 ليست ضمن بند الأكل');
 });
 
 // ---------- (5) ثوابت المحرك عبر سلاسل عشوائية من التعديلات ----------

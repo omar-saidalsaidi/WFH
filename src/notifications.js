@@ -8,25 +8,16 @@
 import { monthAlerts, monthSummary, spendWarning, currentCycle, checkSummary, txType } from './finance.js';
 import { salaryCountdown, cycleRange } from './schedule.js';
 import { danglingLinks } from './integrity.js';
+import { findDuplicates } from './ledger.js';
 
 export const NOTIF_KEY = 'salary-tracker-omr-notifications';
 export const MAX_ITEMS = 60;
 export const SALARY_SOON_DAYS = 3;
 export const SAVING_CHECK_DAYS = 5; // تذكير مخصص الادخار غير المنفذ قبل الراتب القادم بخمسة أيام
-export const DUP_WINDOW_MS = 10 * 60 * 1000;
+export { DUP_WINDOW_MS } from './ledger.js';
 
-// عمليات متطابقة (البند والنوع والمبلغ والتاريخ والبطاقة والملاحظة) سُجّلت خلال عشر دقائق: يُرجَّح أنها مكررة
-export function findDuplicates(month) {
-  const seen = new Map();
-  const out = [];
-  for (const t of [...month.transactions].sort((a, b) => (a.created || 0) - (b.created || 0))) {
-    const sig = [t.catId, txType(t), t.amount, t.date, t.account || '', t.to || '', (t.note || '').trim()].join('|');
-    const prev = seen.get(sig);
-    if (prev && Math.abs((t.created || 0) - (prev.created || 0)) <= DUP_WINDOW_MS) out.push([prev, t]);
-    seen.set(sig, t);
-  }
-  return out;
-}
+// كشف العمليات المكررة في ledger.js (يُعاد تصديره هنا للتوافق)
+export { findDuplicates } from './ledger.js';
 
 export const emptyNotifState = () => ({ v: 1, items: [], active: {}, seq: 0, peak: {}, hidden: {} });
 

@@ -1,5 +1,4 @@
 // الميزات المالية: التوقع، التنبيهات، التحليل السنوي، الديون، الأهداف، السيناريوهات، النسخ الاحتياطي، التقارير
-import { itemIn } from './links.js';
 import React, { useMemo, useRef, useState } from 'react';
 import {
   TrendingUp, TrendingDown, BellRing, CircleAlert, CalendarClock, HandCoins, Target, FlaskConical, DatabaseBackup,
@@ -18,6 +17,7 @@ import { SpendingBehavior, SimulatorTool } from './insightsView.jsx';
 import { SavingsManager } from './savingsView.jsx';
 import { SalaryIncomeManager } from './incomeView.jsx';
 import { DataHealth } from './healthView.jsx';
+import { ForecastDetails } from './forecastView.jsx';
 import { CriticalSettings, CriticalInsights } from './criticalView.jsx';
 
 const signed = (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${fmtShort(Math.abs(v))}`;
@@ -39,22 +39,7 @@ export function ForecastCard({ s }) {
         </span>
         <span className="text-xs font-bold text-accent">{open ? 'إخفاء' : 'كيف حُسب؟'}</span>
       </button>
-      {open && (
-        <dl className="mt-3 flex flex-col gap-1.5 border-t border-line pt-3 text-sm">
-          <Row k="إجمالي الدخل (الراتب + الدخل الإضافي)" v={s.totalIncome} />
-          {s.borrowed > 0 && <Row k="مبالغ مقترضة (سلف)" v={s.borrowed} signed />}
-          {s.carryIn !== 0 && <Row k="رصيد مرحّل من الشهر السابق" v={s.carryIn} signed />}
-          <Row k="صافي المصروفات والتحويلات حتى الآن" v={-s.paid} signed />
-          <Row k="= الرصيد الفعلي الحالي" v={s.balance} strong />
-          <Row k="ما لم يُصرف بعد من مخصصات البنود" v={-s.unpaid} signed />
-          <Row k="= المتوقع إن صُرفت بقية المخصصات" v={s.forecast} strong />
-          {s.paceOver > 0 && <Row k="تجاوز إضافي متوقع بحسب وتيرة الصرف اليومي" v={-s.paceOver} signed />}
-          {s.paceOver > 0 && <Row k="= المتوقع حسب وتيرتك الحالية" v={s.paceForecast} strong />}
-          <p className="mt-1 text-xs leading-relaxed text-muted">
-            المدفوع داخل الرصيد مرة واحدة فقط. البند الذي تجاوز مخصصه لا يُطرح له شيء إضافي، والبند الذي لم يُصرف مخصصه كاملاً يُطرح الباقي منه فقط.
-          </p>
-        </dl>
-      )}
+      {open && <div className="mt-3" id="forecast-card-details"><ForecastDetails s={s} /></div>}
     </Card>
   );
 }
@@ -301,13 +286,13 @@ function Debts({ store, month, act, notify }) {
       )}
       {debts.map((d) => {
         const st = debtStatus(d, store, today);
-        const linked = d.linkedCatId ? itemIn(month, store, d.linkedCatId) : null; // يتبع البند بعد دمجه
+        const linked = d.linkedCatId ? month.categories.find((c) => c.id === d.linkedCatId && !c.archived) : null;
         return (
           <Card key={d.id} className="flex flex-col gap-3 p-4">
             <div className="flex items-start gap-2">
               <div className="min-w-0 flex-1">
                 <p className="font-extrabold">{d.name}</p>
-                <p className="text-xs text-muted">القسط {fmtShort(d.installment)} ر.ع{d.dueDay ? ` · يوم ${d.dueDay} من كل شهر` : ''}{linked ? ` · مرتبط ببند «${linked.name}»${linked.id !== d.linkedCatId ? ' (بعد الدمج)' : ''}` : d.linkedCatId ? ' · البند المرتبط محذوف: راجع «فحص سلامة البيانات»' : ''}</p>
+                <p className="text-xs text-muted">القسط {fmtShort(d.installment)} ر.ع{d.dueDay ? ` · يوم ${d.dueDay} من كل شهر` : ''}{linked ? ` · مرتبط ببند «${linked.name}»` : d.linkedCatId ? ' · البند المرتبط محذوف أو مؤرشف (ما سُجّل سابقاً محسوب): راجع «فحص سلامة البيانات»' : ''}</p>
               </div>
               <button onClick={() => setEdit(d)} aria-label={`تعديل ${d.name}`} className="grid h-9 w-9 place-items-center rounded-lg text-muted hover:bg-surface2"><Pencil size={15} /></button>
             </div>

@@ -7,13 +7,14 @@
 // - المبالغ بالبيسة لتجنب أخطاء الفاصلة العائمة.
 import { toBaisa, txType, itemFund } from './finance.js';
 import { cycleRange } from './schedule.js';
+import { stampMoved } from './links.js';
 
 const fromB = (b) => b / 1000;
 const hasItem = (month, id) => month.categories.some((c) => c.id === id);
 const itemOf = (month, id) => month.categories.find((c) => c.id === id);
 const fail = (month, note) => ({ month, ok: false, note });
 const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-// يُسجَّل على البند الهدف أن «src» آل إليه من تاريخ at (لتتبع الديون والأهداف والتنبيهات والتحليل؛ انظر links.js)
+// يُسجَّل على البند الهدف أن «src» آل إليه من تاريخ at — للتحليل السلوكي فقط (تجميع تاريخ البند)، لا لأي حساب مالي
 // وما كان قد دُمج في «src» سابقاً ينتقل معه إلى الهدف من تاريخ هذا الدمج (حتى لا تنقطع السلسلة بحذف src)
 const withMerged = (c, src, at) => {
   const add = [{ id: src.id, name: src.name, at }, ...(src.mergedFrom || []).map((e) => ({ ...e, at: e.at > at ? e.at : at }))].filter((e) => e.id !== c.id);
@@ -22,7 +23,8 @@ const withMerged = (c, src, at) => {
 };
 
 // تعديل عملية (المبلغ، البند، التاريخ، الملاحظة، النوع) مع الاحتفاظ بمعرّفها
-export function editTx(month, id, patch, now = Date.now()) {
+// links: الربط الافتراضي للبنود المخصصة (itemLinks)؛ نقل عملية من بند مخصص لدين/هدف يختمها بارتباطها فلا تتغير طبيعتها
+export function editTx(month, id, patch, now = Date.now(), links = {}) {
   const t = month.transactions.find((x) => x.id === id);
   if (!t) return fail(month, 'العملية غير موجودة.');
   const next = { ...t, ...patch, id: t.id, created: t.created, edited: now };
@@ -42,31 +44,42 @@ export function editTx(month, id, patch, now = Date.now()) {
     if (patch.catId && patch.catId !== t.catId) next.account = c.account;
     delete next.to;
   }
-  return { month: { ...month, transactions: month.transactions.map((x) => (x.id === id ? next : x)) }, ok: true, moved: patch.catId && patch.catId !== t.catId };
+  const moved = !!patch.catId && patch.catId !== t.catId;
+  const out = moved ? stampMoved(next, t.catId, links) : next;
+  return { month: { ...month, transactions: month.transactions.map((x) => (x.id === id ? out : x)) }, ok: true, moved };
 }
 
 // نقل كل عمليات بند إلى بند آخر (بالمعرّفات نفسها)
-export function moveItemTxs(month, fromId, toId) {
+// لا يُسمح بالنقل الجماعي بين بندين مختلفين في الطبيعة المحاسبية (ادخار/طوارئ/مصروف استهلاكي):
+// ذلك يحوّل الادخار إلى استهلاك أو العكس، وهو تغيير في طبيعة المال لا في تصنيفه.
+export function natureClash(a, b) {
+  if (!a || !b || itemFund(a) === itemFund(b)) return null;
+  return `لا يمكن نقل عمليات «${a.name}» (${FUND_WORD[itemFund(a)]}) إلى «${b.name}» (${FUND_WORD[itemFund(b)]}): طبيعتهما المحاسبية مختلفة، فيتغير مبلغ الادخار والاستهلاك. اختر بنداً من النوع نفسه، أو أرشف البند.`;
+}
+const FUND_WORD = { expense: 'مصروف استهلاكي', saving: 'ادخار', emergency: 'صندوق طوارئ' };
+export function moveItemTxs(month, fromId, toId, links = {}) {
   const to = itemOf(month, toId);
   if (!to || fromId === toId) return fail(month, 'اختر بنداً آخر موجوداً.');
+  const clash = natureClash(itemOf(month, fromId), to);
+  if (clash) return fail(month, clash);
   let n = 0;
   const transactions = month.transactions.map((t) => {
     if (t.catId !== fromId || txType(t) === 'transfer') return t;
     n++;
-    return { ...t, catId: toId, account: to.account, movedFrom: t.movedFrom || fromId };
+    return stampMoved({ ...t, catId: toId, account: to.account, movedFrom: t.movedFrom || fromId }, fromId, links);
   });
   return { month: { ...month, transactions }, ok: true, count: n };
 }
 
 // حذف بند له عمليات: move (نقلها إلى بند آخر ثم حذف البند) · archive (أرشفته وتبقى عملياته محسوبة) · purge (حذف البند وعملياته بعد تأكيد صريح)
-export function deleteItem(month, id, mode, targetId, at = localDay()) {
+export function deleteItem(month, id, mode, targetId, at = localDay(), links = {}) {
   if (!hasItem(month, id)) return fail(month, 'البند غير موجود.');
   const count = month.transactions.filter((t) => t.catId === id).length;
   const drop = (m) => ({ ...m, categories: m.categories.filter((c) => c.id !== id) });
   if (count === 0) return { month: drop(month), ok: true, count: 0, mode: 'delete' };
   if (mode === 'archive') return { month: { ...month, categories: month.categories.map((c) => (c.id === id ? { ...c, archived: true } : c)) }, ok: true, count, mode };
   if (mode === 'move') {
-    const r = moveItemTxs(month, id, targetId);
+    const r = moveItemTxs(month, id, targetId, links);
     if (!r.ok) return r;
     const src = itemOf(month, id);
     const m2 = drop(r.month);
@@ -77,10 +90,12 @@ export function deleteItem(month, id, mode, targetId, at = localDay()) {
 }
 
 // دمج بند في آخر: تنتقل العمليات والمخصص (المصدر غير المؤرشف) إلى الهدف، ثم يُحذف المصدر
-export function mergeItems(month, srcId, dstId, at = localDay()) {
+export function mergeItems(month, srcId, dstId, at = localDay(), links = {}) {
   const src = itemOf(month, srcId), dst = itemOf(month, dstId);
   if (!src || !dst || srcId === dstId) return fail(month, 'اختر بندين مختلفين.');
-  const r = moveItemTxs(month, srcId, dstId);
+  const clash = natureClash(src, dst);
+  if (clash) return fail(month, clash.replace('نقل عمليات', 'دمج'));
+  const r = moveItemTxs(month, srcId, dstId, links);
   const budget = fromB(toBaisa(dst.budget) + (src.archived ? 0 : toBaisa(src.budget)));
   return {
     month: { ...r.month, categories: r.month.categories.filter((c) => c.id !== srcId).map((c) => (c.id === dstId ? withMerged({ ...c, budget }, src, at) : c)) },
@@ -127,6 +142,20 @@ export function moveTxToMonth(store, fromMonthId, txId, toMonthId) {
     return m;
   });
   return { store: { ...store, months }, ok: true };
+}
+
+export const DUP_WINDOW_MS = 10 * 60 * 1000;
+// عمليات متطابقة (البند والنوع والمبلغ والتاريخ والبطاقة والملاحظة) سُجّلت خلال عشر دقائق: يُرجَّح أنها مكررة
+export function findDuplicates(month) {
+  const seen = new Map();
+  const out = [];
+  for (const t of [...month.transactions].sort((a, b) => (a.created || 0) - (b.created || 0))) {
+    const sig = [t.catId, txType(t), t.amount, t.date, t.account || '', t.to || '', (t.note || '').trim()].join('|');
+    const prev = seen.get(sig);
+    if (prev && Math.abs((t.created || 0) - (prev.created || 0)) <= DUP_WINDOW_MS) out.push([prev, t]);
+    seen.set(sig, t);
+  }
+  return out;
 }
 
 // ---------- فحص سلامة البيانات لشهر (قراءة فقط، لا يغيّر شيئاً) ----------

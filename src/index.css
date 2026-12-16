@@ -107,6 +107,7 @@ input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; }
 }
 .pdf-light * { letter-spacing: normal !important; }
 .pdf-light .pdf-report { padding: 0; }
+.pdf-light .pdf-report [role="button"]::after { display: none; }
 .pdf-light .rtable { font-size: 12.5px; }
 .pdf-light .overflow-x-auto { overflow: visible !important; }
 

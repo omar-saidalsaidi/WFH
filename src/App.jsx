@@ -24,7 +24,7 @@ import { PlanActualTable, AnnualView, ToolsTab } from './features.jsx';
 import { MonthReport, AnnualReport, annualText } from './reports.jsx';
 import { applySectionOp } from './sections.js';
 import { editTx, deleteItem as deleteItemOp, mergeItems, moveBudget, assignOrphans, moveTxToMonth } from './ledger.js';
-import { linksTo } from './links.js';
+import { linksTo, itemLinks } from './links.js';
 import { entryFor, pushAudit, undoEntry, markUndone } from './audit.js';
 import { ManageSectionsSheet, SectionRenameSheet } from './sectionsView.jsx';
 import { ColorPicker } from './colorView.jsx';
@@ -204,12 +204,12 @@ export default function App() {
       const t = state.transactions.find((x) => x.id === id);
       return change(`حذف عملية ${t ? fmtShort(t.amount) : ''} ر.ع (${t ? dateLabel(t.date) : ''})`, (m) => ({ ok: !!t, month: { ...m, transactions: m.transactions.filter((x) => x.id !== id) } }));
     },
-    editTx: (id, patch, label) => change(label || 'تعديل عملية', (m) => editTx(m, id, patch)),
+    editTx: (id, patch, label) => change(label || 'تعديل عملية', (m) => editTx(m, id, patch, Date.now(), itemLinks(store))),
     deleteItem: (id, mode, targetId, label) => {
       if (mode === 'purge') saveSnapshot(store, 'قبل حذف بند مع عملياته');
-      return change(label, (m) => deleteItemOp(m, id, mode, targetId, todayISO()));
+      return change(label, (m) => deleteItemOp(m, id, mode, targetId, todayISO(), itemLinks(store)));
     },
-    mergeItems: (src, dst, label) => change(label, (m) => mergeItems(m, src, dst, todayISO())),
+    mergeItems: (src, dst, label) => change(label, (m) => mergeItems(m, src, dst, todayISO(), itemLinks(store))),
     moveBudget: (from, to, amount, label) => change(label, (m) => moveBudget(m, from, to, amount)),
     assignOrphans: (to, label) => change(label, (m) => assignOrphans(m, to)),
     moveTxToMonth: (txId, toMonthId) => {
@@ -288,13 +288,13 @@ export default function App() {
         {tab === 'home' && <HomeTab data={data} store={store} month={state} act={act} notify={setToast} openSheet={openSheet} critByItem={critByItem} focus={focus} />}
         {tab === 'stats' && <StatsTab data={data} store={store} />}
         {tab === 'tools' && <ToolsTab store={store} month={state} act={act} notify={setToast} view={toolView} setView={setToolView} openReport={(m) => { setReportMode(m); setReport(true); }} />}
-        {tab === 'log' && <LogTab data={data} act={act} notify={setToast} onReport={() => setReport(true)} />}
+        {tab === 'log' && <LogTab data={data} store={store} act={act} notify={setToast} onReport={() => setReport(true)} />}
       </main>
 
       <BottomNav tab={tab} setTab={setTab} onAdd={() => openSheet()} />
 
       {sheet && (
-        <EntrySheet cats={data.cats} initial={sheet.catId} onClose={() => setSheet(null)}
+        <EntrySheet cats={data.cats} initial={sheet.catId} ledger={store} onClose={() => setSheet(null)}
           onSave={(tx, name) => { act.addTx(tx); setSheet(null); setToast(`سُجّل ${fmtShort(tx.amount)} ر.ع على ${name}`); }} />
       )}
 
@@ -922,10 +922,10 @@ function DeleteItemPanel({ item, txCount, others, onOp, onCancel, links = [] }) 
 }
 
 // دمج البند في آخر، ونقل جزء من مخصصه (إجمالي المخصصات لا يتغير)
-// ما يرتبط بالبند (دين، هدف، تنبيه حرج): يتبع الربط البند الهدف تلقائياً من تاريخ الدمج
+// ما يرتبط بالبند (دين، هدف، تنبيه حرج): الدمج لا ينقل الربط إلى البند الهدف
 function LinksNote({ links }) {
   if (!links.length) return null;
-  return <p id="item-links-note" className="rounded-lg bg-warn/10 px-2.5 py-1.5 text-[11px] font-bold text-warn">مرتبط بـ: {links.join('، ')}. يبقى ما سُجّل عليه محسوباً، ويتبع الربط البند الهدف من اليوم.</p>;
+  return <p id="item-links-note" className="rounded-lg bg-warn/10 px-2.5 py-1.5 text-[11px] font-bold text-warn">مرتبط بـ: {links.join('، ')}. العمليات المنقولة تحتفظ بارتباطها (سداد أو مساهمة)، ولا ينتقل الربط إلى البند الهدف: مصروفاته لا تُحتسب سداداً. أعد الربط من «فحص سلامة البيانات» إن أردت.</p>;
 }
 
 function ItemTools({ item, others, onOp, err, setErr, links = [] }) {
@@ -1209,7 +1209,7 @@ function AccountsCard({ data }) {
 }
 
 // ================= سجل العمليات =================
-function LogTab({ data, act, notify, onReport }) {
+function LogTab({ data, store, act, notify, onReport }) {
   const [q, setQ] = useState('');
   const [grp, setGrp] = useState('all');
   const [acc, setAcc] = useState('all');
@@ -1295,7 +1295,7 @@ function LogTab({ data, act, notify, onReport }) {
         <button onClick={() => setResetAsk(true)} className="mt-2 flex h-11 items-center justify-center gap-2 rounded-2xl border border-bad/25 text-sm font-bold text-bad"><RotateCcw size={16} />مسح الكل</button>
       )}
       {editing && (
-        <EntrySheet cats={data.allCats.filter((c) => !c.archived || c.id === editing.catId)} edit={editing} onClose={() => setEditing(null)}
+        <EntrySheet cats={data.allCats.filter((c) => !c.archived || c.id === editing.catId)} edit={editing} ledger={store} onClose={() => setEditing(null)}
           onSave={(patch, name) => {
             const moved = patch.catId && patch.catId !== editing.catId;
             const r = act.editTx(editing.id, patch, moved ? `نقل عملية ${fmtShort(editing.amount)} ر.ع من «${data.catMap[editing.catId]?.name || 'بند محذوف'}» إلى «${name}»` : `تعديل عملية ${fmtShort(editing.amount)} ر.ع (${name})`);
@@ -1335,7 +1335,10 @@ function TxRow({ t, c, cardName, onDelete, onEdit }) {
 }
 
 // ================= نافذة التسجيل =================
-function EntrySheet({ cats, initial, onSave, onClose, edit = null }) {
+// ارتباط العملية بدين أو هدف ادخار (debtId / goalId): افتراضياً من البند المخصص، ويمكن تغييره صراحة.
+// يظهر الحقل فقط عند وجود ديون أو أهداف، فلا يضيف تعقيداً لمن لا يستخدمها.
+const linkValue = (t) => (t.debtId ? `d:${t.debtId}` : t.goalId ? `g:${t.goalId}` : 'none');
+function EntrySheet({ cats, initial, onSave, onClose, edit = null, ledger = null }) {
   const [type, setType] = useState(edit ? txType(edit) : 'expense');
   const [catId, setCatId] = useState(edit ? edit.catId || '' : initial || '');
   const { cards } = useMeta();
@@ -1348,6 +1351,19 @@ function EntrySheet({ cats, initial, onSave, onClose, edit = null }) {
   const cat = cats.find((c) => c.id === catId);
   const { sections } = useMeta();
   useModal(onClose);
+  const debts = ledger?.debts || [], goals = ledger?.goals || [];
+  const byItem = useMemo(() => itemLinks(ledger), [ledger]);
+  const defLink = (id) => (byItem[id]?.debtId ? `d:${byItem[id].debtId}` : byItem[id]?.goalId ? `g:${byItem[id].goalId}` : 'none');
+  const hasExplicit = !!edit && (edit.debtId !== undefined || edit.goalId !== undefined);
+  const [link, setLink] = useState(hasExplicit ? linkValue(edit) : defLink(edit ? edit.catId : initial || ''));
+  const [linkTouched, setLinkTouched] = useState(false);
+  const shownLink = linkTouched || hasExplicit ? link : defLink(catId);
+  const origFund = edit && edit.catId ? itemFund(cats.find((c) => c.id === edit.catId)) : null;
+  const linkFields = () => {
+    if (!linkTouched) return !edit && shownLink !== 'none' ? (shownLink[0] === 'd' ? { debtId: shownLink.slice(2) } : { goalId: shownLink.slice(2) }) : {};
+    if (link === 'none') return { debtId: null, goalId: null };
+    return link[0] === 'd' ? { debtId: link.slice(2), goalId: null } : { goalId: link.slice(2), debtId: null };
+  };
 
   const a = parseFloat(amount);
   const back = type === 'withdrawal' || type === 'refund';
@@ -1364,7 +1380,7 @@ function EntrySheet({ cats, initial, onSave, onClose, edit = null }) {
       return typeof e1 === 'string' ? setErr(e1) : undefined;
     }
     if (!cat || (type === 'withdrawal' && itemFund(cat) === 'expense')) return setErr(type === 'withdrawal' ? 'اختر بند ادخار أو صندوق طوارئ.' : 'اختر البند.');
-    const e2 = onSave({ ...(type === 'expense' ? (edit ? { type: undefined } : {}) : { type }), catId: cat.id, account: cat.account, amount: round3(a), date, note: note.trim() }, cat.name);
+    const e2 = onSave({ ...(type === 'expense' ? (edit ? { type: undefined } : {}) : { type }), catId: cat.id, account: cat.account, amount: round3(a), date, note: note.trim(), ...linkFields() }, cat.name);
     if (typeof e2 === 'string') setErr(e2);
   };
 
@@ -1421,6 +1437,21 @@ function EntrySheet({ cats, initial, onSave, onClose, edit = null }) {
             </div>
           )}
         </div>
+        )}
+
+        {type !== 'transfer' && cat && origFund && itemFund(cat) !== origFund && (
+          <p id="f-nature-warn" className="-mt-2 rounded-lg bg-warn/10 px-2.5 py-1.5 text-[11px] font-bold text-warn">تنبيه: البند الجديد {FUNDS[itemFund(cat)]} والأصلي {FUNDS[origFund]}، فيتغير مبلغ الادخار والاستهلاك. تابع فقط إن كان التصنيف الأصلي خاطئاً.</p>
+        )}
+        {type !== 'transfer' && (debts.length > 0 || goals.length > 0) && (
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="f-link" className="text-sm font-bold text-muted">ارتباط العملية</label>
+            <select id="f-link" value={shownLink} onChange={(e) => { setLink(e.target.value); setLinkTouched(true); }} className="input">
+              <option value="none">بلا ربط بدين أو هدف</option>
+              {debts.length > 0 && <optgroup label="سداد دين">{debts.map((d) => <option key={d.id} value={`d:${d.id}`}>{d.name}</option>)}</optgroup>}
+              {goals.length > 0 && <optgroup label="مساهمة في هدف ادخار">{goals.map((g) => <option key={g.id} value={`g:${g.id}`}>{g.name}</option>)}</optgroup>}
+            </select>
+            <p className="text-[11px] text-muted">يُحتسب المبلغ سداداً أو مساهمة فقط إن اخترت ذلك هنا (يُقترح تلقائياً من البند المخصص). دمج البنود أو نقل العملية لا يغيّر هذا الارتباط.</p>
+          </div>
         )}
 
         <div className="flex flex-col gap-1.5">

@@ -1,5 +1,5 @@
 import { cyclePeriodOf, cycleRange, isoSerial, dueInCycle } from './schedule.js';
-import { linkMatcher } from './links.js';
+import { countsForDebt, countsForGoal } from './links.js';
 // الحسابات المالية الصافية (بلا واجهة) — مغطاة باختبارات في tests/finance.test.mjs
 // المصطلحات:
 //   المخطط (planned)  = المخصص للبند في الشهر
@@ -191,6 +191,25 @@ export function monthSummary(month, today, opts = {}) {
   };
 }
 
+// ---------- تفاصيل «المتوقع نهاية الدورة» (لعرض مصدر كل مبلغ) ----------
+// المتوقع = الرصيد الفعلي − Σ max(0, مخصص البند − المدفوع عليه)
+//   الرصيد الفعلي = الدخل + السلف + المرحّل − صافي المصروفات (كل عملية مرة واحدة)
+//   البند المتجاوز أو المكتمل لا يُطرح له شيء؛ والبند المؤرشف مخصصه = ما صُرف منه فلا يُطرح له شيء
+// تقدير الوتيرة منفصل: ما يزيد عن المخصص إن استمر الصرف اليومي الحالي على البنود اليومية حتى نهاية الدورة.
+// legacy: معادلة الإصدارات قبل 16 ديسمبر 2026 التي كانت تطرح تقدير الوتيرة أيضاً تحت اسم «إن صُرفت بقية المخصصات».
+export function forecastBreakdown(s) {
+  const rows = s.items.filter((i) => toBaisa(i.planned) > toBaisa(i.paid)).map((i) => ({ id: i.id, name: i.name, planned: i.planned, paid: i.paid, unpaid: (toBaisa(i.planned) - toBaisa(i.paid)) / 1000 }));
+  const pace = s.items.filter((i) => toBaisa(i.paceOver) > 0).map((i) => ({ id: i.id, name: i.name, planned: i.planned, paid: i.paid, projected: i.projected, paceOver: i.paceOver }));
+  const unpaidB = rows.reduce((a, r) => a + toBaisa(r.unpaid), 0);
+  const paceB = pace.reduce((a, r) => a + toBaisa(r.paceOver), 0);
+  return {
+    isPast: s.isPast, totalIncome: s.totalIncome, borrowed: s.borrowed, carryIn: s.carryIn, available: s.available, paid: s.paid, balance: s.balance,
+    rows, unpaid: unpaidB / 1000, forecast: s.forecast,
+    pace, paceOver: paceB / 1000, paceForecast: s.paceForecast, paceDay: s.paceDay, paceLen: s.paceLen,
+    legacy: s.isPast ? s.balance : (toBaisa(s.balance) - unpaidB - paceB) / 1000,
+  };
+}
+
 // ---------- مطابقة المؤشرات ----------
 // يتحقق من اتساق المعادلات بين المؤشرات نفسها (بالبيسة). أي خلل هنا يعني عدم تطابق يجب ألا يحدث.
 export function checkSummary(s) {
@@ -271,20 +290,20 @@ export function monthAlerts(month, store, today, opts = cycleOpts(store, month, 
 // ---------- الديون ----------
 // الرصيد المتبقي = الرصيد الافتتاحي − (صافي العمليات على البند المرتبط منذ تاريخ الرصيد + الدفعات اليدوية)
 // صافي العمليات: الدفع يُنقص الدين، والاسترجاع على البند نفسه يعيده، والتحويل الداخلي لا يُحتسب.
-// البند المرتبط يُتتبَّع بعد دمجه أو حذفه مع النقل (links.js)، فلا ينقطع حساب الدين بتعديل البنود.
+// الاحتساب بقاعدة ربط صريحة (links.js): debtId على العملية، وإلا البند المخصص للدين أو المنقولة منه.
+// دمج البند المخصص في بند عام لا يجعل مصروفات البند العام سداداً للدين.
 // «المدفوع هذا الشهر» يُقاس بدورة الراتب الجارية (23 ← 22) لا بالشهر الميلادي.
-const linkedTxs = (store, linkId, since) => {
-  const hit = linkMatcher(store, linkId);
+const linkedTxs = (store, owner, since, counts) => {
   const out = [];
   const seen = new Set();
-  for (const m of store.months) for (const t of m.transactions) if (!seen.has(t.id) && t.date >= since && hit(t)) { seen.add(t.id); out.push(t); }
+  for (const m of store.months) for (const t of m.transactions) if (!seen.has(t.id) && t.date >= since && counts(t, owner)) { seen.add(t.id); out.push(t); }
   return out;
 };
 const netB = (txs) => txs.reduce((a, t) => a + txSignedB(t), 0);
 export function debtStatus(debt, store, today) {
   const since = debt.asOf || '0000-00-00';
   const set = store.settings || {};
-  const txs = debt.linkedCatId ? linkedTxs(store, debt.linkedCatId, since) : [];
+  const txs = linkedTxs(store, debt, since, countsForDebt);
   const manual = (debt.payments || []).filter((p) => p.date >= since);
   const paidB = netB(txs) + manual.reduce((a, p) => a + toBaisa(p.amount), 0);
   const paidTotal = paidB / 1000;
@@ -319,7 +338,7 @@ export function debtStatus(debt, store, today) {
 // المدخر = الرصيد الابتدائي + المساهمات اليدوية + صافي العمليات على البند المرتبط (الإيداع يزيد، والسحب منه يُنقص)
 export function goalStatus(goal, store, today) {
   const since = goal.createdAt || '0000-00-00';
-  const linkedB = goal.linkedCatId ? netB(linkedTxs(store, goal.linkedCatId, since)) : 0;
+  const linkedB = netB(linkedTxs(store, goal, since, countsForGoal));
   const savedB = toBaisa(goal.start || 0) + (goal.contributions || []).reduce((a, c) => a + toBaisa(c.amount), 0) + linkedB;
   const saved = savedB / 1000;
   const remaining = Math.max(0, toBaisa(goal.target) - savedB) / 1000;

@@ -8,7 +8,7 @@ import { monthSummary, cycleOpts, checkSummary, pct2, txType, TX_TYPES } from '.
 import { monthHealth } from './ledger.js';
 import { cycleRange } from './schedule.js';
 import { loadAudit } from './audit.js';
-import { storeHealth } from './integrity.js';
+import { runAudit } from './integrity.js';
 
 const when = (ms) => (ms ? new Date(ms).toLocaleString('ar-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' }) : 'غير معروف');
 
@@ -22,7 +22,8 @@ export function DataHealth({ store, month, act, notify }) {
   const [orphanTo, setOrphanTo] = useState('');
   const [askDel, setAskDel] = useState(null);
   // كل الدورات والروابط (يُحسب عند فتح هذه الأداة فقط)
-  const all = useMemo(() => storeHealth(store, todayISO()), [store]);
+  const [runN, setRunN] = useState(0);
+  const all = useMemo(() => runAudit(store, todayISO()), [store, runN]);
   const [relink, setRelink] = useState({});
   const doRelink = (l) => {
     const to = relink[l.kind + l.ownerId];
@@ -68,18 +69,29 @@ export function DataHealth({ store, month, act, notify }) {
       </Card>
 
       <Card className="flex flex-col gap-2 p-4" id="health-all">
-        <p className="font-extrabold">كل دورات الراتب والروابط <span className={`text-xs ${all.ok ? 'text-good' : 'text-bad'}`}>{all.ok ? '· سليمة' : '· تحتاج مراجعة'}</span></p>
-        <p className="text-xs text-muted">تُطبَّق المعادلات نفسها على كل دورة محفوظة. «روابط معلّقة»: دين أو هدف أو تنبيه حرج مرتبط ببند لم يعد موجوداً في الدورة الجارية (الدمج يُتابَع تلقائياً ولا يظهر هنا).</p>
-        {all.links.map((l) => (
-          <div key={l.kind + l.ownerId} className="flex flex-col gap-1.5 rounded-xl border border-bad/30 bg-bad/5 p-2 text-[13px]">
-            <span><b>{l.label}</b> مرتبط ببند {l.archived ? 'مؤرشف' : 'محذوف'}. ما سُجّل عليه سابقاً يبقى محسوباً.</span>
-            <div className="flex gap-2">
-              <select value={relink[l.kind + l.ownerId] || ''} onChange={(e) => setRelink({ ...relink, [l.kind + l.ownerId]: e.target.value })} className="input min-w-0 flex-1" aria-label={`البند الجديد لـ${l.label}`}>
-                <option value="">اختر البند…</option>
-                {live.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-              <button onClick={() => doRelink(l)} className="h-12 shrink-0 rounded-2xl bg-accent px-4 text-sm font-bold text-white">ربط</button>
-            </div>
+        <div className="flex items-center gap-2">
+          <p className="min-w-0 flex-1 font-extrabold">الفحص الشامل لكل الدورات</p>
+          <button type="button" id="audit-run" onClick={() => setRunN((n) => n + 1)} className="h-9 shrink-0 rounded-lg border border-accent/40 px-2.5 text-xs font-bold text-accent">إعادة الفحص</button>
+        </div>
+        <p className="text-xs text-muted">يعمل على بياناتك داخل جهازك فقط ولا يرسلها لأي جهة. يكشف التناقضات، واختلاف المؤشرات عن الحساب المرجعي المباشر من العمليات، والعمليات المكررة واليتيمة وخارج الدورة، والمخصصات المؤرشفة، وأخطاء ربط الديون والأهداف. لا يُعدَّل شيء إلا بضغطة منك.</p>
+        <p id="audit-summary" className={`rounded-xl px-3 py-2 text-sm font-bold ${all.errors ? 'bg-bad/10 text-bad' : all.warns ? 'bg-warn/10 text-warn' : 'bg-good/10 text-good'}`}>
+          {all.errors || all.warns ? `${all.errors} خطأ · ${all.warns} تنبيه · ${all.infos} ملاحظة` : `لا أخطاء ولا تنبيهات${all.infos ? ` · ${all.infos} ملاحظة للاطلاع` : ''}`} <span className="font-normal">({all.months.length} دورة)</span>
+        </p>
+        {all.issues.map((x, k) => (
+          <div key={k} data-code={x.code} data-level={x.level} className={`flex flex-col gap-1 rounded-xl border p-2.5 text-[12px] ${x.level === 'error' ? 'border-bad/40 bg-bad/5' : x.level === 'warn' ? 'border-warn/40 bg-warn/5' : 'border-line'}`}>
+            <p className="font-extrabold"><span className={x.level === 'error' ? 'text-bad' : x.level === 'warn' ? 'text-warn' : 'text-muted'}>{x.level === 'error' ? 'خطأ' : x.level === 'warn' ? 'تنبيه' : 'ملاحظة'}:</span> {x.title}{x.monthLabel ? <span className="font-normal text-muted"> · {x.monthLabel}</span> : null}</p>
+            <p><b>السبب:</b> {x.cause}</p>
+            <p><b>الحل المقترح:</b> {x.fix}</p>
+            {x.monthId && x.monthId !== month.id && <button type="button" onClick={() => act.switchMonth(x.monthId)} className="h-8 self-start rounded-lg border border-line px-2.5 text-[11px] font-bold text-accent">فتح «{x.monthLabel}» للمراجعة</button>}
+            {x.link && (
+              <div className="flex gap-2">
+                <select value={relink[x.link.kind + x.link.ownerId] || ''} onChange={(e) => setRelink({ ...relink, [x.link.kind + x.link.ownerId]: e.target.value })} className="input min-w-0 flex-1" aria-label={`البند الجديد لـ${x.link.label}`}>
+                  <option value="">اختر البند المخصص…</option>
+                  {live.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+                <button onClick={() => doRelink(x.link)} className="h-12 shrink-0 rounded-2xl bg-accent px-4 text-sm font-bold text-white">ربط</button>
+              </div>
+            )}
           </div>
         ))}
         <div className="flex flex-col divide-y divide-line text-[12px]">

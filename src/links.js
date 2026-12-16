@@ -1,14 +1,47 @@
-// تتبّع هوية البنود بعد الدمج أو الحذف مع النقل (دوال صافية، مغطاة باختبارات في tests/engine.test.mjs)
+// الربط المحاسبي بين العمليات والديون والأهداف، وتاريخ دمج البنود (دوال صافية، مغطاة باختبارات في tests/engine.test.mjs)
 //
-// عند دمج بند «أ» في «ب» (أو حذف «أ» بعد نقل عملياته إلى «ب») يُسجَّل على «ب» في الشهر نفسه:
-//   mergedFrom: [{ id: 'أ', name, at: 'YYYY-MM-DD' }]
-// فيبقى السجل داخل الشهر، ويُلغى تلقائياً عند التراجع عن التعديل من سجل التدقيق.
+// المبدأ: تصنيف العملية (البند catId) مستقل عن طبيعتها (النوع type) وعن ارتباطها بدين أو هدف (debtId / goalId).
+// دمج البنود أو نقل العمليات إجراء تصنيفي فقط، ولا يغيّر طبيعة أي عملية ولا ارتباطها.
 //
-// كل ما يرتبط ببند عبر الأشهر (الدين، هدف الادخار، تنبيه الأكل/البنزين، التحليل السلوكي) يتبع البند بهذه القاعدة:
-//   عمليات البند الأصلي (بمعرّفه أو المنقولة منه movedFrom) تُحتسب دائماً،
-//   وعمليات البند الهدف تُحتسب فقط من تاريخ الدمج فصاعداً — فلا تُضاف مصروفاته السابقة إلى الدين أو الهدف.
+// قاعدة الربط الصريحة (الدين والهدف بالطريقة نفسها):
+//   1) إن كان للعملية debtId (أو goalId) فهو الحَكَم وحده: يطابق معرّف الدين = تُحتسب، وإلا لا.
+//      القيمة null تعني «غير مرتبطة صراحةً» حتى لو سُجّلت على البند المخصص للدين.
+//   2) وإن لم يكن (عمليات الإصدارات السابقة)، تُحتسب إن كانت على البند المخصص للدين (linkedCatId)،
+//      أو نُقلت منه (movedFrom) فتحتفظ بطبيعتها.
+//   3) التحويل الداخلي لا يُحتسب لأي دين أو هدف.
+// لا يُورَّث الربط إلى البند الذي دُمج فيه البند المخصص: مصروفات البند العام لا تصبح سداداً أبداً بسبب الدمج.
+// والعمليات التي تُنقل من بند مخصص تُختم بـ debtId / goalId عند النقل (stampMoved) فتبقى سداداً أو مساهمة.
 
-// خريطة الخلافة: معرّف البند ← [{ id: البند الهدف, at: تاريخ الدمج }]
+const explicit = (v) => v !== undefined;
+export function countsFor(t, owner, field) {
+  if (!t || !owner || t.type === 'transfer') return false;
+  if (explicit(t[field])) return t[field] === owner.id;
+  return !!owner.linkedCatId && (t.catId === owner.linkedCatId || t.movedFrom === owner.linkedCatId);
+}
+export const countsForDebt = (t, d) => countsFor(t, d, 'debtId');
+export const countsForGoal = (t, g) => countsFor(t, g, 'goalId');
+
+// الربط الافتراضي لكل بند مخصص: { [catId]: { debtId, goalId } } (أول دين/هدف مرتبط بالبند)
+export function itemLinks(store) {
+  const out = {};
+  for (const d of store?.debts || []) if (d.linkedCatId && !(out[d.linkedCatId] || {}).debtId) out[d.linkedCatId] = { ...out[d.linkedCatId], debtId: d.id };
+  for (const g of store?.goals || []) if (g.linkedCatId && !(out[g.linkedCatId] || {}).goalId) out[g.linkedCatId] = { ...out[g.linkedCatId], goalId: g.id };
+  return out;
+}
+
+// ختم عملية تُنقل من بند مخصص بارتباطها الحالي (إن لم يكن لها ارتباط صريح)، فلا تتغير طبيعتها بالنقل
+export function stampMoved(t, fromId, links = {}) {
+  const l = links[fromId];
+  if (!l) return t;
+  const out = { ...t };
+  if (l.debtId && !explicit(t.debtId)) out.debtId = l.debtId;
+  if (l.goalId && !explicit(t.goalId)) out.goalId = l.goalId;
+  return out;
+}
+
+// ---------- تاريخ دمج البنود (للتحليل السلوكي فقط: تجميع تاريخ البند المدموج مع البند الذي آل إليه) ----------
+// يُسجَّل على البند الهدف في الشهر نفسه: mergedFrom: [{ id, name, at }]، ويُلغى تلقائياً بالتراجع.
+// لا يُستخدم في أي حساب مالي (الرصيد، الديون، الأهداف، التنبيهات الحرجة).
 export function successions(store) {
   const map = new Map();
   for (const m of store?.months || []) {
@@ -27,37 +60,7 @@ export function successions(store) {
   return map;
 }
 
-// كل البنود التي آل إليها بند معين مع أول تاريخ تُحتسب منه (يتبع سلاسل الدمج أ ← ب ← ج)
-export function successorsOf(store, id, map = successions(store)) {
-  const out = [];
-  const best = new Map([[id, '0000-00-00']]);
-  const queue = [id];
-  while (queue.length) {
-    const cur = queue.shift();
-    for (const s of map.get(cur) || []) {
-      const from = s.at > best.get(cur) ? s.at : best.get(cur);
-      if (best.has(s.id) && best.get(s.id) <= from) continue;
-      best.set(s.id, from);
-      queue.push(s.id);
-    }
-  }
-  for (const [k, from] of best) if (k !== id) out.push({ id: k, from });
-  return out;
-}
-
-// دالة مطابقة: هل تُحتسب العملية t للبند المرتبط linkId؟ (التحويل الداخلي لا يُحتسب لأي بند)
-export function linkMatcher(store, linkId, map) {
-  if (!linkId) return () => false;
-  const succ = successorsOf(store, linkId, map);
-  return (t) => {
-    if (!t || t.type === 'transfer') return false;
-    if (t.catId === linkId || t.movedFrom === linkId) return true;
-    for (const s of succ) if ((t.catId === s.id || t.movedFrom === s.id) && t.date >= s.from) return true;
-    return false;
-  };
-}
-
-// المعرّف النهائي الذي آل إليه البند (لتجميع تاريخه في التحليل): أحدث دمج في كل خطوة
+// المعرّف النهائي الذي آل إليه البند: أحدث دمج في كل خطوة (أ ← ب ← ج)
 export function finalId(id, map) {
   let cur = id;
   const seen = new Set([id]);
@@ -67,14 +70,6 @@ export function finalId(id, map) {
     seen.add(next.id);
     cur = next.id;
   }
-}
-
-// البند الفعلي داخل شهر: البند نفسه إن وُجد، وإلا البند الذي دُمج فيه
-export function itemIn(month, store, id, map = successions(store)) {
-  const own = month?.categories.find((c) => c.id === id);
-  if (own) return own;
-  const f = finalId(id, map);
-  return f !== id ? month?.categories.find((c) => c.id === f) || null : null;
 }
 
 // ما يرتبط ببند معين (لتنبيه المستخدم قبل دمجه أو حذفه)

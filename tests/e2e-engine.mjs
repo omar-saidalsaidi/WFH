@@ -91,14 +91,33 @@ let r1 = await report();
 check('الدمج لا يغيّر المصروفات ولا الرصيد ولا المخصصات', r1.paid === r0.paid && r1.balance === r0.balance && r1.planned === r0.planned, JSON.stringify([r0, r1]));
 d = await debtText();
 check('الدين ما زال 800: إيجار أكتوبر ونوفمبر (قبل الدمج) لم يُحتسب قسطاً', /800(\.000)?/.test(d) && !/(560|440)(\.000)?/.test(d), d.slice(0, 300));
-check('بطاقة الدين تعرض البند الذي آل إليه الربط', d.includes('مرتبط ببند «الإيجار» (بعد الدمج)'), d.slice(0, 300));
+check('الربط لم ينتقل إلى الإيجار: بطاقة الدين تنبّه إلى أن البند المرتبط محذوف', d.includes('البند المرتبط محذوف أو مؤرشف') && !d.includes('مرتبط ببند «الإيجار»'), d.slice(0, 300));
+s = await store(); nov = s.months.find((m) => m.id === 'nov');
+check('سداد نوفمبر المنقول مختوم بمعرّف الدين (debtId)', nov.transactions.find((t) => t.amount === 100 && t.date === '2026-11-24' && t.catId === 'rent')?.debtId === 'd1');
+
+section('3ب) تسجيل سداد صريح على بند عام');
+await nav('الرئيسية');
+await p.getByRole('button', { name: 'تسجيل مصروف على الإيجار' }).first().click(); await p.clock.runFor(300);
+check('حقل «ارتباط العملية» ظاهر وافتراضه «بلا ربط» لبند غير مخصص', (await p.locator('#f-link').inputValue()) === 'none');
+await p.fill('#f-amount', '40');
+await p.locator('#f-link').selectOption('d:d1');
+await p.getByRole('button', { name: /^حفظ/ }).first().click(); await p.clock.runFor(400);
+d = await debtText();
+check('السداد الصريح 40 يُنقص الدين إلى 760 (اختيار المستخدم، لا الدمج)', /760(\.000)?/.test(d), d.slice(0, 300));
+await nav('الرئيسية');
+await p.getByRole('button', { name: 'تسجيل مصروف على الإيجار' }).first().click(); await p.clock.runFor(300);
+await p.fill('#f-amount', '5');
+await p.getByRole('button', { name: /^حفظ/ }).first().click(); await p.clock.runFor(400);
+d = await debtText();
+check('مصروف عادي على الإيجار بعد الدمج لا يُحتسب سداداً (الدين يبقى 760)', /760(\.000)?/.test(d), d.slice(0, 300));
 
 // ================= 4) فحص كل الدورات =================
 section('4) فحص سلامة كل الدورات');
 await tool(/فحص سلامة البيانات/);
 let all = flat(await p.locator('#health-all').innerText());
-check('كل الدورات سليمة بعد الدمج (الربط يُتابَع ولا يظهر كمعلّق)', all.includes('سليمة') && !all.includes('تحتاج مراجعة'), all.slice(0, 300));
+check('الفحص يكشف ربط الدين المعلّق بعد الدمج مع السبب والحل', all.includes('الدين «قرض السيارة» مرتبط ببند محذوف') && all.includes('السبب:') && all.includes('الحل المقترح:'), all.slice(0, 400));
 check('الدورتان معروضتان', all.includes('أكتوبر') && all.includes('نوفمبر'));
+check('لا أخطاء حسابية ولا اختلاف عن الحساب المرجعي', (await p.locator('#health-all [data-level="error"]').count()) === 0);
 
 // ================= 5) أرشفة بند الادخار المرتبط بهدف: رابط معلّق ثم إعادة ربط =================
 section('5) رابط معلّق وإعادة الربط');
@@ -116,8 +135,8 @@ const curtain = flat(await p.locator('body').innerText());
 check('تنبيه هادئ في مركز التنبيهات', curtain.includes('بيانات تحتاج مراجعة بعد تعديل البنود'), '');
 await p.keyboard.press('Escape'); await p.clock.runFor(200);
 if (await p.getByRole('button', { name: /الإشعارات|التنبيهات/ }).first().getAttribute('aria-expanded') === 'true') { await p.getByRole('button', { name: /الإشعارات|التنبيهات/ }).first().click(); await p.clock.runFor(200); }
-await p.locator('#health-all select').first().selectOption('c_emg');
-await p.locator('#health-all').getByRole('button', { name: 'ربط' }).click(); await p.clock.runFor(400);
+await p.locator('#health-all [data-code="dangling"]', { hasText: 'هدف الادخار' }).locator('select').selectOption('c_emg');
+await p.locator('#health-all [data-code="dangling"]', { hasText: 'هدف الادخار' }).getByRole('button', { name: 'ربط' }).click(); await p.clock.runFor(400);
 s = await store();
 check('أُعيد ربط الهدف بصندوق الطوارئ', s.goals[0].linkedCatId === 'c_emg');
 all = flat(await p.locator('#health-all').innerText());
@@ -130,7 +149,18 @@ const undoBtn = (label) => p.locator('#audit-log').getByRole('button', { name: n
 await undoBtn('أرشفة').first().click(); await p.clock.runFor(300);
 await undoBtn('دمج').first().click(); await p.clock.runFor(300);
 s = await store(); nov = s.months.find((m) => m.id === 'nov');
-check('عاد البند المدموج وأُزيل سجل الدمج', nov.categories.some((c) => c.id === 'debt') && !(nov.categories.find((c) => c.id === 'rent').mergedFrom || []).length);
+check('التراجع عن الدمج مرفوض بعد تسجيل عمليات لاحقة (لا يمحو تعديلات أحدث)', !nov.categories.some((c) => c.id === 'debt'));
+// احذف العمليتين اللاحقتين من السجل ثم تراجع عن حذفهما وعن الدمج بالترتيب
+for (const amt of ['5', '40']) {
+  await nav('السجل');
+  const row = p.locator('li', { hasText: 'الإيجار' }).filter({ hasText: new RegExp(`\\b${amt}(\\.000)?\\b`) }).first();
+  await row.getByRole('button', { name: /حذف/ }).first().click(); await p.clock.runFor(300);
+  if (await p.getByRole('button', { name: /تأكيد/ }).count()) { await p.getByRole('button', { name: /تأكيد/ }).first().click(); await p.clock.runFor(300); }
+}
+await tool(/فحص سلامة البيانات/);
+await undoBtn('دمج').first().click(); await p.clock.runFor(300);
+s = await store(); nov = s.months.find((m) => m.id === 'nov');
+check('بعد حذف العمليات اللاحقة: عاد البند المدموج وأُزيل سجل الدمج وختم الارتباط', nov.categories.some((c) => c.id === 'debt') && !(nov.categories.find((c) => c.id === 'rent').mergedFrom || []).length && !nov.transactions.some((t) => t.debtId), JSON.stringify(nov.transactions.filter((t) => t.catId === 'rent' || t.catId === 'debt')));
 d = await debtText();
 check('الدين بعد التراجع 800 ومرتبط ببند «الدين»', /800(\.000)?/.test(d) && d.includes('مرتبط ببند «الدين»'), d.slice(0, 200));
 let r2 = await report();
@@ -145,6 +175,23 @@ await tool(/فحص سلامة البيانات/);
 const formulas = flat(await p.locator('#health-formulas').innerText());
 check('قيم الفحص = التقرير', formulas.includes(r3.paid) && formulas.includes(r3.balance) && formulas.includes(r3.forecast));
 check('لا تمرير أفقي', await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+
+section('8) تفاصيل المتوقع وتطابق كل المؤشرات بين اللوحة والتقرير');
+await p.getByRole('button', { name: 'تصدير / طباعة التقرير' }).first().click(); await p.clock.runFor(400);
+await p.getByRole('button', { name: /المتوقع نهاية الدورة إن صُرفت بقية المخصصات: عرض تفاصيل الاحتساب/ }).click(); await p.clock.runFor(400);
+const det = flat(await p.locator('#forecast-details').innerText());
+check('الضغط على المؤشر يعرض المعادلة والبنود والمبالغ', det.includes('المتوقع = الرصيد الفعلي') && det.includes('لم يُصرف') && det.includes('المجموع'), det.slice(0, 300));
+check('التفاصيل تبدأ من الرصيد وتنتهي بالمتوقع نفسه في التقرير', det.includes(r3.balance) && det.includes(r3.forecast));
+const allTiles = await p.locator('article p.text-muted').evaluateAll((ps) => ps.map((x) => [x.textContent.trim(), x.nextElementSibling?.textContent.replace(/ر\.ع/, '').replace(/,/g, '').trim()]));
+await p.keyboard.press('Escape'); await p.clock.runFor(200);
+await tool(/فحص سلامة البيانات/);
+const hv = await p.locator('#health-formulas > div').evaluateAll((ds) => ds.map((d) => [d.querySelector('b')?.textContent.trim(), d.querySelector('dd')?.textContent.replace(/,/g, '').trim()]));
+const H = Object.fromEntries(hv), T = Object.fromEntries(allTiles);
+const pairs = [['إجمالي الدخل', 'إجمالي الدخل'], ['إجمالي الأموال المتاحة', 'إجمالي الأموال المتاحة'], ['إجمالي المخصصات', 'إجمالي المخصصات'], ['صافي المصروفات والتحويلات', 'المصروفات والتحويلات (صافي)'], ['الرصيد الفعلي المتاح للصرف', 'الرصيد الفعلي المتاح للصرف'], ['المتبقي بعد المخصصات', 'المتبقي بعد المخصصات'], ['صافي المتبقي من المخصصات', 'صافي المتبقي من المخصصات'], ['المتوقع نهاية الدورة', 'المتوقع نهاية الدورة إن صُرفت بقية المخصصات'], ['الادخار والطوارئ', 'إجمالي المدخر والمحتجز'], ['المصروفات الاستهلاكية', 'المصروفات الفعلية باستثناء الادخار والطوارئ']];
+const diff = pairs.filter(([h, t]) => !H[h] || !T[t] || Number(H[h]) !== Number(T[t].replace('−', '-')));
+check(`${pairs.length} مؤشراً متطابقة بين لوحة الفحص والتقرير (مصدر PDF)`, diff.length === 0, JSON.stringify(diff.map(([h, t]) => [h, H[h], T[t]])));
+const bal = await (async () => { await nav('الرئيسية'); return flat(await p.locator('.balance-card').innerText()); })();
+check('بطاقة الرصيد في اللوحة = التقرير', bal.includes(r3.balance.replace('−', '-')) || bal.includes(r3.balance), bal.slice(0, 200));
 
 await ctx.close();
 check('لا أخطاء في وحدة التحكم', errs.length === 0, errs.join(' | '));

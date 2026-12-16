@@ -4,6 +4,7 @@ import React from 'react';
 import { fmt, fmt3, fmtShort, dateLabel, todayISO } from './data.js';
 import { annualSeries, r3, remainingInfo, sumOMR, pctLabel, txType, TX_TYPES, pct2 } from './finance.js';
 import { analyzeSpending } from './insights.js';
+import { ForecastDetails } from './forecastView.jsx';
 
 const pct = (x) => (x == null ? '—' : `${Math.round(x * 100)}٪`);
 const signed = (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${fmtShort(Math.abs(v))}`;
@@ -22,12 +23,19 @@ function Head({ kicker, title, right }) {
 function Tiles({ items }) {
   return (
     <div className="mt-3 grid grid-cols-2 gap-2">
-      {items.map(([k, v, tone]) => (
-        <div key={k} className={`pdf-avoid rounded-xl border border-line px-3 py-2 ${tone === 'good' ? 'bg-good/5' : tone === 'bad' ? 'bg-bad/5' : ''}`}>
-          <p className="text-[11px] text-muted">{k}</p>
-          <p className={`num text-lg font-extrabold ${tone === 'bad' ? 'text-bad' : ''}`}>{typeof v === 'string' ? v : fmt3(v)} {typeof v !== 'string' && <span className="text-[10px] text-muted">ر.ع</span>}</p>
-        </div>
-      ))}
+      {items.map(([k, v, tone, go]) => {
+        const body = (
+          <>
+            <p className="text-[11px] text-muted">{k}</p>
+            <p className={`num text-lg font-extrabold ${tone === 'bad' ? 'text-bad' : ''}`}>{typeof v === 'string' ? v : fmt3(v)} {typeof v !== 'string' && <span className="text-[10px] text-muted">ر.ع</span>}</p>
+          </>
+        );
+        const cls = `pdf-avoid rounded-xl border border-line px-3 py-2 ${tone === 'good' ? 'bg-good/5' : tone === 'bad' ? 'bg-bad/5' : ''}`;
+        // مؤشر قابل للضغط: ينتقل إلى تفاصيل احتسابه
+        return go
+          ? <div key={k} role="button" tabIndex={0} aria-label={`${k}: عرض تفاصيل الاحتساب`} onClick={go} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && go()} className={`${cls} cursor-pointer border-accent/50 text-right after:block after:text-[10px] after:font-bold after:text-accent after:content-['تفاصيل_الاحتساب_←'] print:after:hidden`}>{body}</div>
+          : <div key={k} className={cls}>{body}</div>;
+      })}
     </div>
   );
 }
@@ -86,9 +94,10 @@ export function MonthReport({ data, store, includeAnalysis }) {
         ['المتبقي بعد المخصصات', s.afterAllocations, s.afterAllocations < 0 ? 'bad' : 'good'],
         ['صافي المتبقي من المخصصات', s.allocRemaining, s.allocRemaining < 0 ? 'bad' : ''],
         ['نسبة تغطية المخصصات', s.coverage == null ? '—' : pct2(s.coverage), s.coverage != null && s.coverage < 1 ? 'bad' : ''],
-        [s.isPast ? 'رصيد نهاية الدورة' : 'المتوقع نهاية الدورة إن صُرفت بقية المخصصات', s.forecast, s.forecast < 0 ? 'bad' : ''],
+        [s.isPast ? 'رصيد نهاية الدورة' : 'المتوقع نهاية الدورة إن صُرفت بقية المخصصات', s.forecast, s.forecast < 0 ? 'bad' : '', () => document.getElementById('forecast-details')?.scrollIntoView({ behavior: 'smooth', block: 'start' })],
         ...(!s.isPast && s.paceOver > 0 ? [['المتوقع حسب وتيرة الصرف الحالية', s.paceForecast, s.paceForecast < 0 ? 'bad' : '']] : []),
       ]} />
+      <div className="mt-3"><ForecastDetails s={s} id="forecast-details" /></div>
       <h2 className="mt-4 mb-2 text-sm font-extrabold">الادخار والمبالغ المحتجزة</h2>
       <Tiles items={[
         ['الادخار الفعلي', s.saving, 'good'],
