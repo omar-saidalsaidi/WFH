@@ -28,7 +28,7 @@ import { linksTo, itemLinks } from './links.js';
 import { entryFor, pushAudit, undoEntry, markUndone } from './audit.js';
 import { ManageSectionsSheet, SectionRenameSheet } from './sectionsView.jsx';
 import { ColorPicker } from './colorView.jsx';
-import { VoiceSheet } from './voiceView.jsx';
+import { VoiceSheet, HoldMic } from './voiceView.jsx';
 import { KINDS, KIND_ORDER } from './insights.js';
 import { monthWorkbook, annualWorkbook, shareOrDownload } from './exporters.js';
 
@@ -312,9 +312,7 @@ export default function App() {
         {(tab === 'home' || tab === 'details') && <CriticalBanners items={notif.banners} onShow={showItem} onHide={notif.hide} />}
         {tab === 'home' && <MinimalHome data={data} cycle={cycle} onManual={() => openSheet()} onDetails={() => setTab('details')}
           voice={store.settings.voice !== false ? (
-            <button type="button" onClick={() => setVoice(true)} aria-label="تسجيل صوتي" className="home-voice flex h-16 items-center justify-center gap-2 rounded-2xl border-2 border-accent bg-surface text-[16px] font-extrabold text-accent active:scale-[.98] transition">
-              <Mic size={21} strokeWidth={2.5} />تسجيل صوتي
-            </button>
+            <HoldMic big onText={(alts) => setVoice({ alts })} onFail={(why) => setVoice({ fail: why })} />
           ) : null} />}
         {tab === 'details' && <HomeTab data={data} store={store} month={state} act={act} notify={setToast} openSheet={openSheet} critByItem={critByItem} focus={focus} />}
         {tab === 'stats' && <StatsTab data={data} store={store} />}
@@ -336,7 +334,7 @@ export default function App() {
       )}
 
       {voice && (
-        <VoiceSheet store={store} month={state} cats={data.allCats} cards={data.meta.cards} onClose={() => setVoice(false)}
+        <VoiceSheet start={voice} store={store} month={state} cats={data.allCats} cards={data.meta.cards} onClose={() => setVoice(false)}
           today={`${muscatToday.y}-${String(muscatToday.m).padStart(2, '0')}-${String(muscatToday.d).padStart(2, '0')}`}
           onSave={(r) => {
             // مسارات الحفظ نفسها: عملية بمعرّف فريد في سجل دورتها، أو دخل/سلفة عبر buildIncome

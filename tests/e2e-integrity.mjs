@@ -6,7 +6,9 @@ import { novStore } from './fixtures/nov2026.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium, devices } = require('playwright');
-const URL = `file://${path.resolve('index.html')}`;
+let URL = `file://${path.resolve('index.html')}`;
+import http from 'node:http';
+import { readFileSync } from 'node:fs';
 
 // الواجهة المبسّطة: البنود والمؤشرات التفصيلية انتقلت من «الرئيسية» إلى «التفاصيل» (دون تغيير محتواها)
 const toDetails = async (p) => { const b = p.getByRole('navigation').getByText('التفاصيل', { exact: true }); if (await b.count()) { await b.click(); await p.waitForTimeout(30); } };
@@ -144,7 +146,12 @@ await p.context().close();
 
 // ================= 5) التزامن بين نافذتين =================
 section('5) التزامن بين نافذتين');
-const ctx = await b.newContext({ ...devices['iPhone 13'], deviceScaleFactor: 1, timezoneId: 'Asia/Muscat', offline: true });
+// عبر http: صفحات file:// في Chromium قد تُعطى أحياناً تخزيناً منفصلاً (أصل معتم لكل صفحة)، فلا يوجد ما يُزامَن.
+// على claude.ai أو أي خادم، النافذتان من الأصل نفسه وتتشاركان localStorage.
+const srv = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); r.end(readFileSync('index.html')); });
+await new Promise((res) => srv.listen(0, '127.0.0.1', res));
+const fileURL = URL; URL = `http://127.0.0.1:${srv.address().port}/index.html`;
+const ctx = await b.newContext({ ...devices['iPhone 13'], deviceScaleFactor: 1, timezoneId: 'Asia/Muscat', offline: false });
 await ctx.addInitScript((v) => { if (localStorage.getItem('seed-done')) return; localStorage.clear(); localStorage.setItem('salary-tracker-omr-v4', v); localStorage.setItem('seed-done', '1'); }, JSON.stringify(seed()));
 const A = await open({ ctx }), B = await open({ ctx });
 await A.evaluate(() => {}); // كلتا النافذتين على البيانات نفسها
@@ -155,7 +162,8 @@ await A.getByRole('button', { name: 'تأكيد', exact: true }).click(); await 
 const aTx = (await store(A)).months[0].transactions.length;
 check('الحذف تم في النافذة الأولى', aTx === seed().months[0].transactions.length - 1, String(aTx));
 let bAfter = '';
-for (let k = 0; k < 10 && !bAfter.includes('-39.433'); k++) { await B.waitForTimeout(50); await B.clock.runFor(100); bAfter = await balanceCard(B); }
+// Chromium ينقل تغيير localStorage إلى نافذة أخرى بتأخير متفاوت (حتى ~ثانيتين في هذه البيئة)؛ ننتظر وصوله
+for (let k = 0; k < 30 && !bAfter.includes('-39.433'); k++) { await B.waitForTimeout(100); await B.clock.runFor(100); bAfter = await balanceCard(B); }
 const viaEvent = bAfter.includes('-39.433');
 // حدث التخزين بين صفحات file:// في Chromium غير مضمون التوقيت؛ العودة إلى النافذة (focus) تحمّل الأحدث احتياطاً
 if (!viaEvent) { await B.evaluate(() => window.dispatchEvent(new Event('focus'))); await B.clock.runFor(200); bAfter = await balanceCard(B); }
@@ -168,6 +176,7 @@ await B.fill('#f-note', 'تحقق'); await B.getByRole('button', { name: 'حفظ
 const after = (await store(A)).months[0].transactions;
 check('تعديل لاحق في النافذة الأخرى لا يستعيد العملية المحذوفة', after.filter((t) => t.note === 'اشتراك الوجبات').length === 1);
 await ctx.close();
+srv.close(); URL = fileURL;
 
 // ================= 6) عام =================
 section('6) عام');

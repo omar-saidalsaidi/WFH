@@ -155,3 +155,8 @@ input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; }
 .pastel-card { background: var(--pc) !important; border-color: var(--pe) !important; }
 .pastel-card .pastel-inner { border-color: var(--pe) !important; }
 .swatch { background: var(--pc); border: 2px solid var(--pe); }
+/* زر الميكروفون: ضغط مطوّل دون تحديد نص أو قائمة اللمس في iOS */
+.hold-mic { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+@keyframes voicerec { 0% { box-shadow: 0 0 0 0 rgb(var(--bad) / .45); } 100% { box-shadow: 0 0 0 16px rgb(var(--bad) / 0); } }
+.voice-rec { animation: voicerec 1.2s ease-out infinite; }
+@media (prefers-reduced-motion: reduce) { .voice-rec { animation: none; box-shadow: 0 0 0 4px rgb(var(--bad) / .35); } }

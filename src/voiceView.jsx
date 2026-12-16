@@ -1,10 +1,12 @@
-// التسجيل الصوتي الذكي: اضغط الميكروفون ← تحدّث ← راجع ← أكّد الحفظ.
+// التسجيل الصوتي الذكي: اضغط مطولاً ← تكلّم ← ارفع إصبعك ← تُحلَّل العبارة تلقائياً ← راجع وأكّد الحفظ.
+// - زر واحد (HoldMic): الضغط المطوّل يبدأ الاستماع ورفع الإصبع ينهيه. لمسة قصيرة تبدأ الاستماع ولمسة ثانية تنهيه (احتياط).
 // - التعرف على الكلام: Web Speech API في المتصفح (Safari/Chrome). الخدمة تعالج الصوت لدى مزوّد المتصفح (Apple أو Google)
-//   وتحتاج إلى الإنترنت عادةً. المنصة لا تسجّل الصوت ولا تحفظه، والميكروفون يُغلق عند انتهاء الكلام أو الإلغاء أو إغلاق النافذة.
+//   وتحتاج إلى الإنترنت عادةً. المنصة لا تسجّل الصوت ولا تحفظه، والميكروفون يُغلق برفع الإصبع أو الإلغاء أو مغادرة الصفحة.
+// - عند رفع الإصبع يُستخدم كل ما التُقط (النهائي، وإلا آخر نص جزئي): المستخدم أنهى كلامه بنفسه، والنتيجة تُعرض للمراجعة ولا تُحفظ.
 // - البديل: حقل نصي يُحلَّل بالطريقة نفسها (يعمل معه ميكروفون لوحة مفاتيح الآيفون).
 // - التحليل محلي (voiceParse.js)، ولا يُحفظ شيء قبل «تأكيد وحفظ». الحفظ بمسارات المنصة نفسها (addTxTo / buildIncome).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Mic, X, RotateCcw, Check, Keyboard } from 'lucide-react';
+import { Mic, X, Check, ArrowUp } from 'lucide-react';
 import { useModal } from './ui.jsx';
 import { fmt3, fmtShort, dateLabel } from './data.js';
 import { toBaisa, itemFund, TX_TYPES } from './finance.js';
@@ -17,45 +19,8 @@ import { buildIncome } from './incomeView.jsx';
 const KINDS = { expense: TX_TYPES.expense, refund: TX_TYPES.refund, withdrawal: TX_TYPES.withdrawal, income: 'دخل إضافي', loan: 'سلفة (مبلغ مقترض)' };
 const SR = () => (typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null);
 export const voiceSupported = () => !!SR();
-
-// النتيجة النهائية فقط تُحلَّل؛ النص الجزئي يُعرض أثناء الاستماع ولا يُستخدم أبداً
-function useRecognizer({ onFinal, onFail }) {
-  const rec = useRef(null);
-  const [interim, setInterim] = useState('');
-  const [on, setOn] = useState(false);
-  const stop = () => { try { rec.current?.abort(); } catch (e) { /* */ } rec.current = null; setOn(false); };
-  const start = (lang = 'ar-OM') => {
-    const C = SR();
-    if (!C) return onFail('unsupported');
-    stop();
-    let done = false;
-    const r = new C();
-    r.lang = lang; r.interimResults = true; r.continuous = false; r.maxAlternatives = 3;
-    r.onresult = (e) => {
-      let text = '';
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const res = e.results[i];
-        if (res.isFinal) {
-          done = true;
-          const alts = Array.from({ length: res.length }, (_, k) => res[k].transcript.trim()).filter(Boolean);
-          stop(); onFinal(alts); return;
-        }
-        text += res[0].transcript;
-      }
-      setInterim(text);
-    };
-    r.onerror = (e) => {
-      if (e.error === 'aborted') return;
-      if (e.error === 'language-not-supported' && lang !== 'ar-SA') { done = true; start('ar-SA'); return; }
-      done = true; stop(); onFail(e.error || 'error');
-    };
-    r.onend = () => { if (!done) { stop(); onFail('no-speech'); } };
-    rec.current = r; setInterim(''); setOn(true);
-    try { r.start(); } catch (e) { done = true; stop(); onFail('not-allowed'); }
-  };
-  useEffect(() => stop, []); // إغلاق الميكروفون عند إغلاق النافذة
-  return { start, stop, interim, on };
-}
+const TAP_MS = 400; // أقصر من هذا = لمسة (وضع التبديل)، وأطول = ضغط مطوّل
+const END_WAIT_MS = 1500; // أقصى انتظار للنتيجة بعد رفع الإصبع
 
 const FAIL = {
   unsupported: 'التعرف على الكلام غير متاح في هذا المتصفح أو داخل هذا العرض.',
@@ -68,74 +33,161 @@ const FAIL = {
   error: 'تعذّر التعرف على الكلام.',
 };
 
-export function VoiceSheet({ store, month, cats, cards = [], today, onClose, onSave }) {
+// جلسة استماع واحدة تبدأ وتنتهي بأمر المستخدم، وتُسلّم النص مرة واحدة فقط (onText أو onFail)
+export function usePushToTalk({ onText, onFail }) {
+  const s = useRef(null); // { r, finals, alts, interim, done, timer }
+  const cb = useRef({ onText, onFail }); cb.current = { onText, onFail };
+  const [state, setState] = useState('idle'); // idle | rec | wait
+  const [live, setLive] = useState('');
+  const text = (x) => [...x.finals, x.interim].join(' ').replace(/\s+/g, ' ').trim();
+  const finish = (x, why) => {
+    if (!x || x.done) return; // تسليم واحد فقط مهما تعددت الأحداث
+    x.done = true; clearTimeout(x.timer);
+    try { x.r.abort(); } catch (e) { /* */ }
+    if (s.current === x) s.current = null;
+    setState('idle'); setLive('');
+    const t = text(x);
+    if (t) cb.current.onText(x.finals.length === 1 && !x.interim && x.alts.length > 1 ? x.alts : [t]);
+    else cb.current.onFail(why || 'no-speech');
+  };
+  const begin = (lang = 'ar-OM') => {
+    const C = SR();
+    if (!C) return cb.current.onFail('unsupported');
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return cb.current.onFail('offline');
+    const r = new C();
+    const x = { r, finals: [], alts: [], interim: '', done: false, timer: 0, ended: false, lang };
+    r.lang = lang; r.interimResults = true; r.continuous = true; r.maxAlternatives = 3;
+    r.onresult = (e) => {
+      if (x.done) return;
+      const finals = [], alts = []; let interim = '';
+      for (let i = 0; i < e.results.length; i++) {
+        const res = e.results[i];
+        if (res.isFinal) { finals.push(res[0].transcript.trim()); if (i === e.results.length - 1 || !alts.length) alts.splice(0, alts.length, ...Array.from({ length: res.length }, (_, k) => res[k].transcript.trim()).filter(Boolean)); }
+        else interim += res[0].transcript;
+      }
+      // بعض المتصفحات ترسل النتائج الجديدة فقط (resultIndex)؛ نحتفظ بالنهائي السابق
+      if (e.resultIndex > 0 && finals.length < x.finals.length) finals.unshift(...x.finals.slice(0, x.finals.length - finals.length));
+      x.finals = finals.filter(Boolean); x.alts = alts; x.interim = interim.trim();
+      setLive(text(x));
+    };
+    r.onerror = (e) => {
+      if (x.done || e.error === 'aborted') return;
+      if (e.error === 'language-not-supported' && lang !== 'ar-SA') { x.done = true; s.current = null; begin('ar-SA'); return; }
+      if (e.error === 'no-speech') return; // يُحسم عند رفع الإصبع بما التُقط
+      finish(x, e.error || 'error');
+    };
+    // توقّف المتصفح من تلقاء نفسه: إن كان المستخدم ما زال ضاغطاً ننتظر رفع إصبعه، وإلا نُسلّم ما التُقط
+    r.onend = () => { x.ended = true; if (x.stopping || x.toggle === 'auto') finish(x); };
+    s.current = x; setLive(''); setState('rec');
+    try { r.start(); } catch (e) { finish(x, 'not-allowed'); }
+    return x;
+  };
+  const stop = () => { // رفع الإصبع: أوقف الاستماع وانتظر آخر نتيجة لحظة قصيرة
+    const x = s.current;
+    if (!x || x.done) return;
+    x.stopping = true; setState('wait');
+    if (x.ended) return finish(x);
+    try { x.r.stop(); } catch (e) { return finish(x); }
+    x.timer = setTimeout(() => finish(x), END_WAIT_MS);
+  };
+  const cancel = () => { const x = s.current; if (x) { x.done = true; clearTimeout(x.timer); try { x.r.abort(); } catch (e) { /* */ } } s.current = null; setState('idle'); setLive(''); };
+  useEffect(() => {
+    const hide = () => { if (document.visibilityState === 'hidden') cancel(); }; // لا ميكروفون في الخلفية
+    document.addEventListener('visibilitychange', hide);
+    return () => { document.removeEventListener('visibilitychange', hide); cancel(); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return { begin, stop, cancel, state, live, session: s };
+}
+
+// زر الميكروفون الوحيد: اضغط مطولاً وتكلّم ثم ارفع إصبعك. يتحول إلى الأحمر وينبض أثناء الاستماع.
+export function HoldMic({ onText, onFail, className = '', idleLabel = 'تسجيل صوتي', idleHint = 'اضغط مطولاً وتكلّم', big = false }) {
+  const ptt = usePushToTalk({ onText, onFail });
+  const down = useRef(0);
+  const toggled = useRef(false);
+  const [, setTg] = useState(false); // لإظهار «المس للإنهاء»
+  const onDown = (e) => {
+    if (e.button > 0) return;
+    e.preventDefault();
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (er) { /* */ }
+    if (ptt.state === 'rec' && toggled.current) { toggled.current = false; ptt.stop(); down.current = 0; return; } // لمسة ثانية تنهي وضع التبديل
+    if (ptt.state !== 'idle') return;
+    down.current = Date.now(); toggled.current = false; setTg(false);
+    ptt.begin();
+  };
+  const onUp = () => {
+    if (!down.current) return;
+    const held = Date.now() - down.current; down.current = 0;
+    const x = ptt.session.current;
+    if (held < TAP_MS && x && !x.done) { toggled.current = true; setTg(true); x.toggle = 'auto'; if (x.ended) ptt.stop(); return; } // لمسة قصيرة: استمر حتى اللمسة التالية أو صمت المتحدث
+    ptt.stop();
+  };
+  const rec = ptt.state === 'rec', wait = ptt.state === 'wait';
+  // نص قصير يتسع لنصف عرض الشاشة: عنوان + تلميح صغير
+  const label = rec ? 'أستمع…' : wait ? 'جارٍ التحليل…' : idleLabel;
+  const hint = rec ? (toggled.current ? 'المس للإنهاء' : 'ارفع إصبعك للإنهاء') : wait ? '' : idleHint;
+  return (
+    <div className="relative">
+      {(rec || wait) && (
+        <p className="voice-live pointer-events-none fixed inset-x-4 top-[76px] z-30 mx-auto max-w-sm rounded-2xl bg-hero px-4 py-3 text-center text-[15px] font-bold text-white shadow-lg" aria-live="polite" id="voice-live">
+          {ptt.live || (rec ? 'تكلّم الآن…' : '…')}
+        </p>
+      )}
+      <button type="button" aria-label="تسجيل صوتي: اضغط مطولاً وتكلّم" aria-pressed={rec} data-state={ptt.state}
+        onPointerDown={onDown} onPointerUp={onUp} onPointerCancel={onUp} onContextMenu={(e) => e.preventDefault()}
+        className={`home-voice hold-mic flex w-full items-center justify-center gap-2 rounded-2xl border-2 font-extrabold transition-colors ${big ? 'h-16 text-[16px]' : 'h-14 text-[15px]'} ${rec ? 'voice-rec border-bad bg-bad text-white' : wait ? 'border-bad/60 bg-bad/10 text-bad' : 'border-accent bg-surface text-accent'} ${className}`}>
+        <Mic size={21} strokeWidth={2.5} className="shrink-0" />
+        <span className="flex min-w-0 flex-col items-start leading-tight"><span className="truncate">{label}</span>{hint && <span className="hold-hint truncate text-[11px] font-bold opacity-80">{hint}</span>}</span>
+      </button>
+    </div>
+  );
+}
+
+// start: { alts } نتيجة الاستماع، أو { fail } لفتح الإدخال النصي، أو { typed: true }
+export function VoiceSheet({ store, month, cats, cards = [], today, start = { typed: true }, onClose, onSave }) {
   useModal(onClose);
   const live = useMemo(() => {
     const hidden = hiddenItemIds(month);
     return cats.filter((c) => !c.archived && !hidden(c.id));
   }, [cats, month]);
   const ctx = useMemo(() => ({ items: live.map((c) => ({ id: c.id, name: c.name, fund: itemFund(c) })), today, cards }), [live, today, cards]);
-  const [phase, setPhase] = useState('listen'); // listen | type | review
-  const [fail, setFail] = useState('');
-  const [typed, setTyped] = useState('');
-  const [p, setP] = useState(null); // نتيجة التحليل القابلة للتعديل
-  const analyse = (alts) => {
-    const list = Array.isArray(alts) ? alts : [alts];
-    const parsed = list.map((t) => parsePhrase(t, ctx));
+  const toP = (alts) => {
+    const parsed = alts.map((t) => parsePhrase(t, ctx));
     const best = parsed.find((x) => x.amountB && !x.missing.length) || parsed.find((x) => x.amountB) || parsed[0];
-    setP({ ...best, amount: best.amountB ? (best.amountB / 1000).toFixed(3) : '' });
-    setPhase('review');
+    return { ...best, amount: best.amountB ? (best.amountB / 1000).toFixed(3) : '' };
   };
-  const rec = useRecognizer({ onFinal: analyse, onFail: (why) => { setFail(FAIL[why] || FAIL.error); setPhase('type'); } });
-  const listen = () => {
-    setFail(''); setP(null);
-    if (!voiceSupported()) { setFail(FAIL.unsupported); setPhase('type'); return; }
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) { setFail(FAIL.offline); setPhase('type'); return; }
-    setPhase('listen'); rec.start();
-  };
-  useEffect(() => { listen(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const cancel = () => { rec.stop(); onClose(); };
+  const [p, setP] = useState(() => (start.alts ? toP(start.alts) : null));
+  const [fail, setFail] = useState(start.fail ? FAIL[start.fail] || FAIL.error : '');
+  const [typed, setTyped] = useState('');
+  const analyse = (alts) => { setFail(''); setP(toP(alts)); };
+  const failed = (why) => { setFail(FAIL[why] || FAIL.error); setP(null); };
+  const canSpeak = voiceSupported() && !['unsupported', 'not-allowed', 'service-not-allowed', 'offline'].includes(start.fail);
 
   return (
-    <div className="no-print backdrop-in fixed inset-0 z-40 flex items-end justify-center bg-hero/40" onClick={cancel}>
+    <div className="no-print backdrop-in fixed inset-0 z-40 flex items-end justify-center bg-hero/40" onClick={onClose}>
       <div onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="voice-title" id="voice-sheet"
         className="sheet-in gutter flex max-h-[92vh] w-full max-w-md flex-col gap-4 overflow-y-auto rounded-t-3xl bg-surface pt-3" style={{ paddingBottom: 'calc(18px + env(safe-area-inset-bottom, 0px))' }}>
         <span className="mx-auto h-1.5 w-10 rounded-full bg-line" aria-hidden="true" />
         <div className="flex items-center justify-between">
-          <h2 id="voice-title" className="text-xl font-extrabold">{phase === 'review' ? 'راجع العملية' : 'تسجيل صوتي'}</h2>
-          <button type="button" onClick={cancel} aria-label="إغلاق" className="grid h-10 w-10 place-items-center rounded-full bg-surface2 text-muted"><X size={20} /></button>
+          <h2 id="voice-title" className="text-xl font-extrabold">{p ? 'راجع العملية' : 'تسجيل صوتي'}</h2>
+          <button type="button" onClick={onClose} aria-label="إغلاق" className="grid h-10 w-10 place-items-center rounded-full bg-surface2 text-muted"><X size={20} /></button>
         </div>
 
-        {phase === 'listen' && (
-          <div className="flex flex-col items-center gap-4 py-4 text-center" id="voice-listen">
-            <span className={`voice-dot grid h-20 w-20 place-items-center rounded-full bg-accent text-white ${rec.on ? 'voice-on' : ''}`}><Mic size={34} /></span>
-            <p className="text-lg font-bold">{rec.on ? 'أستمع… تحدّث الآن' : 'جارٍ التشغيل…'}</p>
-            <p className="min-h-[1.5em] text-sm text-muted" aria-live="polite">{rec.interim || 'مثال: «سبعة ريال بنزين» أو «ريال ونص عشاء»'}</p>
-            <div className="grid w-full grid-cols-2 gap-2">
-              <button type="button" onClick={() => { rec.stop(); setPhase('type'); }} className="flex h-12 items-center justify-center gap-1.5 rounded-2xl border border-line font-bold text-muted"><Keyboard size={17} />كتابة بدلاً من ذلك</button>
-              <button type="button" onClick={cancel} id="voice-cancel" className="h-12 rounded-2xl bg-surface2 font-bold text-muted">إلغاء</button>
-            </div>
-            <p className="text-[11px] text-muted">يتوقف الاستماع تلقائياً عند انتهاء كلامك. يعالج المتصفح الصوت عبر خدمته (Apple أو Google) ويحتاج إلى الإنترنت؛ المنصة لا تحفظ أي تسجيل.</p>
-          </div>
-        )}
-
-        {phase === 'type' && (
-          <form className="flex flex-col gap-3" id="voice-type" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) analyse(typed.trim()); }}>
-            {fail && <p className="rounded-xl bg-warn/10 px-3 py-2 text-sm font-bold text-warn" role="status">{fail} اكتب العبارة هنا، أو استخدم ميكروفون لوحة المفاتيح في الآيفون.</p>}
-            <label htmlFor="voice-text" className="text-sm font-bold text-muted">العبارة</label>
-            <input id="voice-text" value={typed} onChange={(e) => setTyped(e.target.value)} className="input text-lg" placeholder="مثال: عبيت السيارة بخمسة ريال" autoFocus enterKeyHint="done" />
-            <div className="grid grid-cols-2 gap-2">
-              <button type="submit" disabled={!typed.trim()} className="h-12 rounded-2xl bg-accent font-bold text-white disabled:opacity-40">تحليل</button>
-              {voiceSupported() ? <button type="button" onClick={listen} className="flex h-12 items-center justify-center gap-1.5 rounded-2xl border border-line font-bold text-accent"><Mic size={17} />التحدث</button>
-                : <button type="button" onClick={cancel} className="h-12 rounded-2xl bg-surface2 font-bold text-muted">إلغاء</button>}
+        {!p && (
+          <form className="flex flex-col gap-3" id="voice-type" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) analyse([typed.trim()]); }}>
+            {fail && <p className="rounded-xl bg-warn/10 px-3 py-2 text-sm font-bold text-warn" role="status">{fail} {canSpeak ? 'اضغط مطولاً على الميكروفون وتكلّم، أو اكتب العبارة.' : 'اكتب العبارة هنا، أو استخدم ميكروفون لوحة المفاتيح في الآيفون.'}</p>}
+            {canSpeak && <HoldMic onText={analyse} onFail={failed} big />}
+            <div className="relative">
+              <input id="voice-text" value={typed} onChange={(e) => setTyped(e.target.value)} aria-label="العبارة مكتوبة" className="input pe-4 ps-14 text-lg" placeholder="أو اكتب: عبيت السيارة بخمسة ريال" autoFocus={!canSpeak} enterKeyHint="go" />
+              <button type="submit" disabled={!typed.trim()} aria-label="متابعة" className="absolute left-2 top-1/2 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-xl bg-accent text-white disabled:opacity-30"><ArrowUp size={20} /></button>
             </div>
           </form>
         )}
 
-        {phase === 'review' && p && (
+        {p && (
           <Review p={p} setP={setP} store={store} month={month} live={live} cards={cards}
-            onAgain={() => { setTyped(p.text); if (voiceSupported() && !fail) listen(); else setPhase('type'); }}
-            onCancel={cancel} onSave={onSave} />
+            again={voiceSupported() ? <HoldMic onText={analyse} onFail={failed} idleLabel="إعادة التسجيل" idleHint="اضغط مطولاً وتكلّم" /> : null}
+            onType={() => { setTyped(p.text); setP(null); }}
+            onCancel={onClose} onSave={onSave} />
         )}
       </div>
     </div>
@@ -148,7 +200,7 @@ function monthFor(store, date, fallback) {
   return { target: hit || fallback, found: !!hit };
 }
 
-function Review({ p, setP, store, month, live, cards, onAgain, onCancel, onSave }) {
+function Review({ p, setP, store, month, live, cards, again, onType, onCancel, onSave }) {
   const saving = useRef(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -278,9 +330,10 @@ function Review({ p, setP, store, month, live, cards, onAgain, onCancel, onSave 
         <Check size={21} strokeWidth={2.8} />تأكيد وحفظ
       </button>
       <div className="grid grid-cols-2 gap-2">
-        <button type="button" id="v-again" onClick={onAgain} className="flex h-12 items-center justify-center gap-1.5 rounded-2xl border border-line font-bold text-accent"><RotateCcw size={16} />إعادة التسجيل</button>
+        <button type="button" id="v-retype" onClick={onType} className="h-12 rounded-2xl border border-line font-bold text-accent">تعديل العبارة</button>
         <button type="button" id="v-cancel" onClick={onCancel} className="h-12 rounded-2xl bg-surface2 font-bold text-muted">إلغاء</button>
       </div>
+      {again && <div id="v-again">{again}</div>}
     </div>
   );
 }

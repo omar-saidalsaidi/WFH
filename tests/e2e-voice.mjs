@@ -12,25 +12,35 @@ let failed = 0, passed = 0;
 const check = (name, cond, extra = '') => { if (cond) { passed++; console.log(`  ✓ ${name}`); } else { failed++; console.log(`  ✗ ${name} ${extra}`); } };
 const flat = (s) => s.replace(/\s+/g, ' ').replace(/,/g, '');
 
-// محاكي التعرف على الكلام: window.__say = { interim: [...], final: [...alternatives] } أو { error: 'not-allowed' }
+// محاكي التعرف على الكلام (استماع متواصل حتى stop()): window.__say = {
+//   interim: [...]، final: [...بدائل]، finalOnStop: النهائي يصل بعد رفع الإصبع، stopDelay، error، autoEnd، lateFinal }
 const MOCK = () => {
-  window.__mic = { starts: 0, aborts: 0, active: false };
+  window.__mic = { starts: 0, stops: 0, aborts: 0, active: false };
   class FakeRec {
     start() {
       window.__mic.starts++; window.__mic.active = true;
-      const s = window.__say || {};
-      const ev = (results, idx = 0) => ({ resultIndex: idx, results });
-      const R = (alts, isFinal) => { const r = alts.map((t) => ({ transcript: t, confidence: 0.9 })); r.isFinal = isFinal; return r; };
+      const s = (this._s = window.__say || {});
       setTimeout(() => {
         if (!window.__mic.active) return;
         if (s.error) { this.onerror?.({ error: s.error }); window.__mic.active = false; this.onend?.(); return; }
-        for (const t of s.interim || []) this.onresult?.(ev([R([t], false)]));
-        if (s.final) this.onresult?.(ev([R(s.final, true)]));
-        window.__mic.active = false; this.onend?.();
-      }, s.delay || 200);
+        for (const t of s.interim || []) this.onresult?.(this._ev([t], false));
+        if (s.final && !s.finalOnStop) this.onresult?.(this._ev(s.final, true));
+        if (s.autoEnd) { window.__mic.active = false; this.onend?.(); }
+      }, s.delay || 150);
+    }
+    _ev(alts, isFinal) { const r = alts.map((t) => ({ transcript: t, confidence: 0.9 })); r.isFinal = isFinal; return { resultIndex: 0, results: [r] }; }
+    stop() {
+      window.__mic.stops++;
+      const s = this._s || {};
+      if (!window.__mic.active) return;
+      window.__mic.active = false;
+      setTimeout(() => {
+        if (s.finalOnStop && s.final) this.onresult?.(this._ev(s.final, true));
+        if (s.errorOnStop) this.onerror?.({ error: s.errorOnStop });
+        this.onend?.();
+      }, s.stopDelay ?? 100);
     }
     abort() { window.__mic.aborts++; window.__mic.active = false; }
-    stop() { window.__mic.active = false; }
   }
   window.SpeechRecognition = FakeRec; window.webkitSpeechRecognition = FakeRec;
 };
@@ -53,16 +63,30 @@ async function open({ data = novStore(), mock = true, offline = false, width, no
 const store = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('salary-tracker-omr-v4')));
 const nov = async (p) => (await store(p)).months.find((m) => m.id === 'nov');
 const homeBal = async (p) => flat(await p.locator('.home-balance').innerText());
-const say = async (p, s) => { await p.evaluate((x) => { window.__say = x; }, s); await p.locator('.home-voice').click(); await p.clock.runFor(400); };
+const mic = (p, scope = '') => p.locator(`${scope} .hold-mic`.trim()).first();
+const press = async (p, sel) => { await sel.scrollIntoViewIfNeeded(); const bb = await sel.boundingBox(); await p.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2); await p.mouse.down(); };
+// ضغط مطوّل: اضغط ← تكلّم (ms) ← ارفع الإصبع ← انتظر التحليل
+const hold = async (p, s, { ms = 900, scope = '' } = {}) => { await p.evaluate((x) => { window.__say = x; }, s); await press(p, mic(p, scope)); await p.clock.runFor(ms); await p.mouse.up(); await p.clock.runFor(2000); };
+const say = (p, s) => hold(p, { finalOnStop: true, ...s });
 const N0 = novMonth().transactions.length;
 
 console.log('1) اضغط ← تحدّث ← راجع ← أكّد');
 let p = await open();
-check('زر التسجيل الصوتي بجانب زر التسجيل اليدوي', await p.locator('.home-voice').isVisible() && Math.abs((await p.locator('.home-voice').boundingBox()).y - (await p.locator('.home-manual').boundingBox()).y) < 2);
-await say(p, { interim: ['سبعة', 'سبعة ريال'], final: ['سبعة ريال بنزين'] });
+check('زر ميكروفون واحد بجانب زر التسجيل اليدوي', (await p.locator('.hold-mic').count()) === 1 && Math.abs((await mic(p).boundingBox()).y - (await p.locator('.home-manual').boundingBox()).y) < 2);
+const idleBg = await mic(p).evaluate((e) => getComputedStyle(e).backgroundColor);
+await p.evaluate(() => { window.__say = { interim: ['سبعة', 'سبعة ريال'], final: ['سبعة ريال بنزين'], finalOnStop: true }; });
+await press(p, mic(p)); await p.clock.runFor(700); await p.waitForTimeout(400); // انتقال اللون بالوقت الحقيقي
+const recBg = await mic(p).evaluate((e) => getComputedStyle(e).backgroundColor);
+check('أثناء الضغط: الزر أحمر وينبض ونصه «ارفع إصبعك للإنهاء»', (await mic(p).getAttribute('data-state')) === 'rec' && recBg !== idleBg && /220, 38, 38/.test(recBg) && (await mic(p).getAttribute('class')).includes('voice-rec') && (await mic(p).innerText()).includes('ارفع إصبعك للإنهاء'), recBg);
+check('النص يظهر حياً أثناء الكلام', flat(await p.locator('#voice-live').innerText()).includes('سبعة ريال'));
+check('لا نافذة ولا حفظ أثناء الضغط', (await p.locator('#voice-sheet').count()) === 0 && (await nov(p)).transactions.length === N0);
+await p.mouse.up(); await p.clock.runFor(50);
+check('رفع الإصبع يوقف الاستماع (stop)', (await p.evaluate(() => window.__mic.stops)) === 1 && !(await p.evaluate(() => window.__mic.active)));
+await p.clock.runFor(1500); await p.waitForTimeout(400);
+check('الزر يعود إلى شكله الطبيعي', (await mic(p).getAttribute('data-state')) === 'idle' && (await mic(p).evaluate((e) => getComputedStyle(e).backgroundColor)) === idleBg);
 check('بطاقة المراجعة: النص والمبلغ والبند والنوع والتاريخ والوصف', flat(await p.locator('#voice-heard').innerText()).includes('سبعة ريال بنزين') && (await p.inputValue('#v-amount')) === '7.000' && (await p.inputValue('#v-cat')) === 'fuel' && (await p.inputValue('#v-kind')) === 'expense' && (await p.inputValue('#v-date')) === '2026-12-16' && (await p.inputValue('#v-note')) === 'سبعة ريال بنزين');
 check('لا شيء محفوظ قبل التأكيد', (await nov(p)).transactions.length === N0);
-check('الميكروفون مغلق بعد انتهاء الكلام', (await p.evaluate(() => window.__mic.active)) === false);
+check('التحليل تلقائي دون زر إضافي: النتيجة معروضة مباشرة', await p.locator('#voice-review').isVisible() && (await p.locator('#voice-type').count()) === 0);
 await p.locator('#v-save').dblclick(); await p.locator('#v-save').click({ force: true }).catch(() => {}); await p.clock.runFor(400);
 let m = await nov(p);
 const t = m.transactions[m.transactions.length - 1];
@@ -75,18 +99,48 @@ await p.locator('button[aria-label="تصدير / طباعة التقرير"]').c
 check('التقرير يطابق: صافي المصروفات 785.332 والرصيد 6.567', flat(await p.locator('article').innerText()).includes('785.332') && flat(await p.locator('article').innerText()).includes('6.567'));
 await p.context().close();
 
-console.log('2) الإلغاء والنتائج الجزئية');
+console.log('2) ما يُلتقط لا يضيع، والتحليل مرة واحدة');
 p = await open();
-await p.evaluate(() => { window.__say = { interim: ['سبعة ريال'], final: ['سبعة ريال بنزين'], delay: 5000 }; });
-await p.locator('.home-voice').click(); await p.clock.runFor(600);
-await p.locator('#voice-cancel').click(); await p.clock.runFor(400);
-check('الإلغاء أثناء الاستماع: لا عملية والميكروفون مغلق', (await nov(p)).transactions.length === N0 && (await p.evaluate(() => window.__mic.aborts)) >= 1 && !(await p.evaluate(() => window.__mic.active)) && (await p.locator('#voice-sheet').count()) === 0);
-await say(p, { interim: ['خمسة ريال'], error: 'no-speech' });
-check('نتيجة جزئية ثم انقطاع: لا تُستخدم ولا تُحفظ، ويظهر الإدخال النصي', (await p.locator('#voice-type').isVisible()) && (await p.locator('#voice-review').count()) === 0 && (await nov(p)).transactions.length === N0);
-await p.locator('#voice-sheet button[aria-label="إغلاق"]').click(); await p.clock.runFor(200);
-await say(p, { final: ['ريال ونص عشاء'] });
+await hold(p, { interim: ['ريال', 'ريال ونص عشاء'] });
+check('Safari لا يعلّم النتيجة نهائية: يُستخدم آخر نص ملتقط، ولا رسالة «لم يُلتقط»', (await p.inputValue('#v-amount')) === '1.500' && (await p.inputValue('#v-cat')) === 'food' && !flat(await p.locator('#voice-sheet').innerText()).includes('لم يُلتقط'));
 await p.locator('#v-cancel').click(); await p.clock.runFor(200);
-check('الإلغاء من المراجعة: لا عملية', (await nov(p)).transactions.length === N0);
+check('الإلغاء من المراجعة: لا عملية', (await nov(p)).transactions.length === N0 && (await p.locator('#voice-sheet').count()) === 0);
+await hold(p, { interim: ['خمس مية بيسة شاي'], errorOnStop: 'no-speech' });
+check('خطأ «no-speech» بعد التقاط نص: يُحلَّل النص', (await p.inputValue('#v-amount')) === '0.500');
+await p.locator('#v-cancel').click();
+await hold(p, { interim: ['سبعة ريال بنزين'], final: ['سبعة ريال بنزين'], finalOnStop: true, stopDelay: 4000 });
+check('تأخّر المتصفح بعد رفع الإصبع: تُعرض النتيجة بعد 1.5 ثانية على الأكثر', await p.locator('#voice-review').isVisible() && (await p.inputValue('#v-amount')) === '7.000');
+await p.clock.runFor(3000);
+check('النتيجة المتأخرة لا تُحلَّل مرة ثانية ولا تفتح نافذة أخرى', (await p.locator('#voice-sheet').count()) === 1 && (await p.locator('#voice-review').count()) === 1);
+await p.locator('#v-cancel').click();
+await hold(p, {});
+check('لا كلام إطلاقاً: «لم يُلتقط أي كلام» مع الميكروفون والحقل النصي', flat(await p.locator('#voice-type').innerText()).includes('لم يُلتقط أي كلام') && await mic(p, '#voice-sheet').isVisible() && await p.locator('#voice-text').isVisible());
+await hold(p, { interim: ['ريالين بنزين'] }, { scope: '#voice-sheet' });
+check('الضغط المطوّل داخل النافذة يعيد المحاولة مباشرة', (await p.inputValue('#v-amount')) === '2.000' && (await p.inputValue('#v-cat')) === 'fuel');
+await hold(p, { interim: ['خمسة ريال اكل'] }, { scope: '#v-again' });
+check('«اضغط مطولاً لإعادة التسجيل» يستبدل النتيجة', (await p.inputValue('#v-amount')) === '5.000' && (await p.inputValue('#v-cat')) === 'food' && (await nov(p)).transactions.length === N0);
+await p.locator('#v-cancel').click(); await p.clock.runFor(200);
+// لمسة قصيرة (احتياط): تبدأ الاستماع، ولمسة ثانية تنهيه
+await p.evaluate(() => { window.__say = { interim: ['عشرة ريال بنزين'] }; });
+await mic(p).click(); await p.clock.runFor(600);
+check('لمسة قصيرة: يستمر الاستماع والنص «المس للإنهاء»', (await mic(p).getAttribute('data-state')) === 'rec' && (await mic(p).innerText()).includes('المس للإنهاء'));
+await mic(p).click(); await p.clock.runFor(2000);
+check('لمسة ثانية: تحليل مباشر', (await p.inputValue('#v-amount')) === '10.000');
+await p.locator('#v-cancel').click(); await p.clock.runFor(200);
+// لمس حقيقي (Touch events كما في الآيفون)
+await p.evaluate(() => { window.__say = { interim: ['ثلاثة ريال بنزين'] }; });
+const cdp = await p.context().newCDPSession(p);
+const bb = await mic(p).boundingBox(); const pt = [{ x: bb.x + bb.width / 2, y: bb.y + bb.height / 2 }];
+await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pt }); await p.clock.runFor(800);
+check('لمس مطوّل: يبدأ الاستماع', (await mic(p).getAttribute('data-state')) === 'rec');
+await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await p.clock.runFor(2000);
+check('رفع الإصبع (لمس): النتيجة 3.000 بنزين', (await p.inputValue('#v-amount')) === '3.000' && (await p.inputValue('#v-cat')) === 'fuel');
+await p.locator('#v-cancel').click(); await p.clock.runFor(200);
+await p.evaluate(() => { window.__say = { interim: ['سبعة ريال'] }; });
+await press(p, mic(p)); await p.clock.runFor(500);
+await p.evaluate(() => { Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
+await p.mouse.up(); await p.clock.runFor(2000);
+check('مغادرة الصفحة أثناء الاستماع: يُغلق الميكروفون ولا يُفتح شيء', (await p.evaluate(() => window.__mic.aborts)) >= 1 && (await p.locator('#voice-sheet').count()) === 0 && (await nov(p)).transactions.length === N0);
 await p.context().close();
 
 console.log('3) طلب الحقل الناقص فقط، والتعديل قبل الحفظ');
@@ -160,22 +214,22 @@ await p.context().close();
 
 console.log('6) البدائل: رفض الصلاحية، دون اتصال، متصفح بلا دعم');
 p = await open();
-await say(p, { error: 'not-allowed' });
-check('رفض الميكروفون: رسالة واضحة وحقل نصي', flat(await p.locator('#voice-type').innerText()).includes('لم يُسمح باستخدام الميكروفون'));
-await p.fill('#voice-text', 'عبيت السيارة بخمسة ريال'); await p.locator('#voice-type button[type="submit"]').click(); await p.clock.runFor(100);
+await hold(p, { error: 'not-allowed' });
+check('رفض الميكروفون: رسالة واضحة وحقل نصي (دون زر ميكروفون)', flat(await p.locator('#voice-type').innerText()).includes('لم يُسمح باستخدام الميكروفون') && (await p.locator('#voice-sheet .hold-mic').count()) === 0);
+await p.fill('#voice-text', 'عبيت السيارة بخمسة ريال'); await p.keyboard.press('Enter'); await p.clock.runFor(100);
 check('العبارة المكتوبة تُحلَّل بالطريقة نفسها', (await p.inputValue('#v-amount')) === '5.000' && (await p.inputValue('#v-cat')) === 'fuel');
 await p.locator('#v-save').click(); await p.clock.runFor(300);
 check('حُفظت والرصيد 8.567', (await homeBal(p)).includes('8.567'));
 await p.context().close();
 p = await open({ offline: true });
-await say(p, { final: ['سبعة ريال بنزين'] });
+await hold(p, { final: ['سبعة ريال بنزين'] });
 check('دون اتصال: لا تشغيل للميكروفون، والإدخال النصي يعمل', (await p.evaluate(() => window.__mic.starts)) === 0 && flat(await p.locator('#voice-type').innerText()).includes('الإنترنت'));
 await p.fill('#voice-text', 'ريال ونص عشاء'); await p.keyboard.press('Enter'); await p.clock.runFor(100);
 await p.locator('#v-save').click(); await p.clock.runFor(300);
 check('حُفظت دون اتصال: 13.567 − 1.5 = 12.067', (await homeBal(p)).includes('12.067'));
 await p.context().close();
 p = await open({ mock: false, noApi: true });
-await p.locator('.home-voice').click(); await p.clock.runFor(200);
+await mic(p).click(); await p.clock.runFor(200);
 check('متصفح بلا Web Speech API: الإدخال النصي مباشرة', flat(await p.locator('#voice-type').innerText()).includes('غير متاح'));
 await p.context().close();
 
@@ -185,9 +239,11 @@ await p.getByRole('navigation').getByText('الأدوات', { exact: true }).cli
 await p.getByRole('button', { name: /إعدادات الراتب والمظهر/ }).click(); await p.clock.runFor(300);
 await p.locator('#set-voice').uncheck(); await p.clock.runFor(100);
 await p.getByRole('navigation').getByText('الرئيسية', { exact: true }).click(); await p.clock.runFor(250);
-check('إيقاف الميزة يخفي الزر فقط', (await p.locator('.home-voice').count()) === 0 && await p.locator('.home-manual').isVisible() && (await nov(p)).transactions.length === N0);
+check('إيقاف الميزة يخفي الزر فقط', (await p.locator('.hold-mic').count()) === 0 && await p.locator('.home-manual').isVisible() && (await nov(p)).transactions.length === N0);
 await p.context().close();
 p = await open({ width: 320 });
+const mb = await mic(p).boundingBox();
+check('320px: الزران في الرئيسية داخل الشاشة', mb.x >= 0 && mb.x + mb.width <= 320);
 await say(p, { final: ['ستمية وثمانطعش بيسة'] });
 check('320px: المراجعة بلا تمرير أفقي', (await p.evaluate(() => document.documentElement.scrollWidth)) <= 320);
 await p.context().close();
