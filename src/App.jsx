@@ -18,8 +18,8 @@ import { surfaceFor, accentFor, themeVars, summaryVars } from './colors.js';
 import { HeaderCountdown, useMuscatToday } from './countdownView.jsx';
 import { useNotifications, NotificationBell, NotificationCurtain, CriticalBanners } from './notifyView.jsx';
 import { sortItems, itemState, SORT_MODES, DEFAULT_SORT } from './sorting.js';
-import { cycleRange } from './schedule.js';
-import { monthSummary, monthAlerts, closingBalance, remainingInfo, toBaisa, sumOMR, pctLabel, spendWarning, currentCycle, netOutflow, txType, txSignedB, isTransfer, TX_TYPES, FUNDS, itemFund, pct2 } from './finance.js';
+import { cycleRange, cyclePeriodOf, msUntilMidnight } from './schedule.js';
+import { monthSummary, monthAlerts, closingBalance, remainingInfo, toBaisa, sumOMR, pctLabel, spendWarning, currentCycle, openOnCurrentCycle, cycleStatus, netOutflow, txType, txSignedB, isTransfer, TX_TYPES, FUNDS, itemFund, pct2 } from './finance.js';
 import { PlanActualTable, AnnualView, ToolsTab } from './features.jsx';
 import { MonthReport, AnnualReport, annualText } from './reports.jsx';
 import { applySectionOp } from './sections.js';
@@ -84,7 +84,22 @@ function reportText(data) {
 
 // ---------- التطبيق ----------
 export default function App() {
-  const [store, setStore] = useState(loadStore);
+  // عند الفتح تُعرض دورة الراتب الجارية (23 إلى 22) لا آخر شهر فُتح أو أُنشئ؛ يبقى التنقل اليدوي متاحاً
+  const [store, setStore] = useState(() => openOnCurrentCycle(loadStore(), todayISO()));
+  // عند بدء دورة جديدة والمنصة مفتوحة (منتصف الليل بتوقيت مسقط) يُعرض سجلها إن وُجد، دون إنشاء أي سجل
+  const settingsRef = useRef(store.settings);
+  settingsRef.current = store.settings;
+  useEffect(() => {
+    let timer;
+    let seen = cyclePeriodOf(todayISO(), settingsRef.current);
+    const tick = () => {
+      const p = cyclePeriodOf(todayISO(), settingsRef.current);
+      if (p !== seen) { seen = p; setStore((st) => openOnCurrentCycle(st, todayISO())); }
+      timer = setTimeout(tick, msUntilMidnight(new Date()) + 1000);
+    };
+    timer = setTimeout(tick, msUntilMidnight(new Date()) + 1000);
+    return () => clearTimeout(timer);
+  }, []);
   const state = store.months.find((m) => m.id === store.activeId) || store.months[0];
   // كل التعديلات تُطبَّق على الشهر النشط فقط
   const setState = (fn) => setStore((st) => ({ ...st, months: st.months.map((m) => (m.id === st.activeId ? fn(m) : m)) }));
@@ -744,7 +759,7 @@ function MonthSheet({ store, active, act, notify, onClose }) {
                     className={`flex w-full items-center gap-3 rounded-2xl border px-3 py-2.5 text-right transition ${on ? 'border-accent bg-accent/5' : 'border-line'}`}>
                     <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${on ? 'bg-accent text-white' : 'bg-surface2 text-muted'}`}><CalendarDays size={17} /></span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate font-bold">{m.label}</span>
+                      <span className="flex items-center gap-1.5"><span className="truncate font-bold">{m.label}</span>{(() => { const cs = cycleStatus(store, m, todayISO()); return cs === 'past' ? null : <span data-cycle={cs} className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${cs === 'current' ? 'bg-good/15 text-good' : 'bg-surface2 text-muted'}`}>{cs === 'current' ? 'الدورة الجارية' : 'لم يبدأ بعد'}</span>; })()}</span>
                       <span className="block text-[11px] text-muted">الراتب <span className="num">{fmtShort(m.salary)}</span> · صُرف <span className="num">{fmtShort(sp)}</span> · <span className="num">{m.transactions.length}</span> عملية</span>
                     </span>
                     <span className={`num text-sm font-extrabold ${closingBalance(m) < 0 ? 'text-bad' : 'text-good'}`}>{fmtShort(closingBalance(m))}</span>

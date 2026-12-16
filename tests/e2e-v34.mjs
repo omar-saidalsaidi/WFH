@@ -25,7 +25,9 @@ let n = 0;
 const tx = (catId, amount, date) => ({ id: `t${n++}`, catId, amount, date, note: '', account: 'applepay', created: n });
 const mk = (id, period, txs, extra = {}) => ({ id, period, label: `راتب شهر ${period}`, salary: 760, carryIn: 0, carryFromId: null, incomes: [], sections, cards, categories: cats(), transactions: txs, ...extra });
 const storeOf = (months, activeId, settings = {}) => ({ schemaVersion: 6, debts: [], goals: [], activeId, settings: { cardColors: { salary: null, balance: null }, payDay: 23, spendLimit: 650, sortModes: {}, ...settings }, months });
-const nov = (txs = [tx('rent', 300, '2026-11-01')]) => storeOf([mk('oct', '2026-10', [tx('food', 30, '2026-10-20')]), mk('nov', '2026-11', txs)], 'nov');
+// دورة الراتب (23 ← 22): عمليات 1–10 نوفمبر تقع في دورة «راتب أكتوبر» (23 أكتوبر – 22 نوفمبر)، و20 أكتوبر في دورة سبتمبر.
+// لذلك فترة كل سجل هنا هي فترة الدورة التي تنتمي إليها عملياته، فيفتح التطبيق عليه تلقائياً يوم 10 نوفمبر.
+const nov = (txs = [tx('rent', 300, '2026-11-01')]) => storeOf([mk('oct', '2026-09', [tx('food', 30, '2026-10-20')]), mk('nov', '2026-10', txs)], 'nov');
 
 const b = await chromium.launch();
 const errs = [];

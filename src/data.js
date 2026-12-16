@@ -1,4 +1,5 @@
 import { normalizeCritical } from './critical.js';
+import { cyclePeriodOf } from './schedule.js';
 // البنود الافتراضية ومساعدات الأرقام والتاريخ
 
 export const SALARY = 760;
@@ -174,7 +175,8 @@ export function loadStore() {
     const old = JSON.parse(localStorage.getItem(STORAGE_KEY));
     if (old && Array.isArray(old.categories) && Array.isArray(old.transactions)) base = migrate(old);
   } catch (e) { /* لا توجد بيانات سابقة */ }
-  const m = newMonth(periodNow(), base ? { sections: base.sections, cards: base.cards, categories: base.categories, transactions: base.transactions } : null);
+  // أول سجل يُنشأ لدورة الراتب الجارية (23 إلى 22) لا للشهر الميلادي: يوم 16 ديسمبر ⇐ «راتب نوفمبر»
+  const m = newMonth(cyclePeriodOf(todayISO(), normalizeSettings(null)), base ? { sections: base.sections, cards: base.cards, categories: base.categories, transactions: base.transactions } : null);
   return normalizeStore({ months: [m], activeId: m.id });
 }
 

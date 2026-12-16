@@ -73,6 +73,17 @@ export function currentCycle(store, todayIso) {
   const pick = (p) => store.months.filter((m) => m.period && m.period <= p).reduce((a, m) => (!a || m.period > a.period ? m : a), null);
   return pick(cyclePeriodOf(todayIso, store.settings || {})) || pick(periodOf(todayIso));
 }
+// عرض الدورة الجارية عند فتح المنصة: يغيّر السجل المعروض فقط (activeId) ولا يُنشئ سجلاً ولا يمس أي بيانات مالية.
+// إن لم يوجد سجل للدورة الجارية أو قبلها يبقى المعروض كما هو.
+export function openOnCurrentCycle(store, todayIso) {
+  const cur = currentCycle(store, todayIso);
+  return cur && cur.id !== store.activeId ? { ...store, activeId: cur.id } : store;
+}
+// حالة سجل بالنسبة لتاريخ اليوم: current (الدورة الجارية) · future (دورة لم يبدأ راتبها بعد) · past
+export function cycleStatus(store, month, todayIso) {
+  if (currentCycle(store, todayIso)?.id === month.id) return 'current';
+  return month.period && month.period > cyclePeriodOf(todayIso, store.settings || {}) ? 'future' : 'past';
+}
 // خيارات monthSummary لسجل معين: هل هو الدورة الجارية، ونطاق دورته (لحساب وتيرة الصرف بأيام الدورة لا بأيام الشهر الميلادي)
 export function cycleOpts(store, month, todayIso) {
   return { current: currentCycle(store, todayIso)?.id === month.id, cycle: month.period ? cycleRange(month.period, store.settings || {}) : null };
