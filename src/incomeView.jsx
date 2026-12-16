@@ -13,6 +13,20 @@ const SUGGESTED = ['مكافأة', 'بدل سفر', 'عمل إضافي', 'عائ
 const LOAN_NAMES = /سلف|قرض|دين|اقتراض|استلاف/;
 const monthName = (l) => (l || '').replace(/^راتب شهر /, '');
 
+// بناء قيد الدخل أو السلفة (مسار واحد للتسجيل اليدوي والصوتي):
+// السلفة الجديدة تُضاف إلى «الديون» لمتابعة سدادها، ومرتبطة ببند «الدين» إن وُجد ولم يكن مرتبطاً بدين آخر.
+export function buildIncome(f, { debts = [], hasDebtItem = false } = {}) {
+  const entry = { id: f.id || `inc${uid()}`, name: String(f.name).trim(), amount: toBaisa(f.amount) / 1000, date: f.date, note: String(f.note || '').trim(), recurring: f.loan ? false : !!f.recurring };
+  if (f.loan) entry.kind = 'loan';
+  let debt = null;
+  if (f.loan && !f.id && f.track) {
+    const linked = hasDebtItem && !debts.some((d) => d.linkedCatId === 'debt');
+    debt = { id: `d${uid()}`, payments: [], name: entry.name, opening: entry.amount, asOf: entry.date, installment: 0, dueDay: null, linkedCatId: linked ? 'debt' : null, fromIncomeId: entry.id };
+    entry.debtId = debt.id;
+  }
+  return { entry, debt };
+}
+
 export function SalaryIncomeManager({ month, store, act, notify }) {
   const [picker, setPicker] = useState(false);
   const list = [...(month.incomes || [])].sort((a, b) => (a.date < b.date ? 1 : -1));
@@ -87,15 +101,8 @@ function IncomeManager({ month, list, total, act, notify, settings, hasDebtItem,
     if (!f.name.trim()) return setErr('اكتب اسماً للدخل، مثل «مكافأة».');
     if (isNaN(amount) || amount <= 0) return setErr('أدخل مبلغاً أكبر من صفر.');
     if (!f.date || f.date < range.min || f.date > range.max) return setErr(`اختر تاريخاً بين ${dateLabel(range.min)} و${dateLabel(range.max)} (دورة هذا الراتب).`);
-    const entry = { id: f.id || `inc${uid()}`, name: f.name.trim(), amount: toBaisa(amount) / 1000, date: f.date, note: f.note.trim(), recurring: f.loan ? false : !!f.recurring };
-    if (f.loan) entry.kind = 'loan';
-    // سلفة جديدة: تُضاف إلى «الديون» لمتابعة سدادها (مرة واحدة فقط، ولا تتغير عند تعديل السلفة لاحقاً)
-    if (f.loan && !f.id && f.track) {
-      const linked = hasDebtItem && !debts.some((d) => d.linkedCatId === 'debt');
-      const debt = { id: `d${uid()}`, payments: [], name: entry.name, opening: entry.amount, asOf: entry.date, installment: 0, dueDay: null, linkedCatId: linked ? 'debt' : null, fromIncomeId: entry.id };
-      entry.debtId = debt.id;
-      act.saveDebt(debt);
-    }
+    const { entry, debt } = buildIncome({ ...f, amount }, { debts, hasDebtItem });
+    if (debt) act.saveDebt(debt);
     act.saveIncome(entry);
     notify(f.id ? 'تم تعديل الدخل' : f.loan ? `سُجّلت السلفة ${fmtShort(entry.amount)} ر.ع${entry.debtId ? ' وأُضيفت إلى الديون' : ''}` : `أُضيف ${fmtShort(entry.amount)} ر.ع: ${entry.name}`);
     setF(empty);

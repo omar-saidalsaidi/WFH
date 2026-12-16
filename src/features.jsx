@@ -811,9 +811,16 @@ function SalarySettings({ store, act, notify }) {
         </Field>
         {safeErr && <p className="text-sm font-bold text-bad" role="alert">{safeErr}</p>}
       </Card>
+      <Card className="flex flex-col gap-1.5 p-4">
+        <label className="flex items-center gap-3 font-extrabold">
+          <input id="set-voice" type="checkbox" checked={st.voice !== false} onChange={(e) => { act.setSettings({ voice: e.target.checked }); notify(e.target.checked ? 'فُعّل زر التسجيل الصوتي' : 'أُخفي زر التسجيل الصوتي'); }} className="h-5 w-5 accent-[rgb(var(--accent))]" />
+          زر التسجيل الصوتي في الرئيسية
+        </label>
+        <p className="text-xs text-muted">يحلل العبارة على جهازك ويعرضها للمراجعة قبل الحفظ. لا يُحفظ أي تسجيل صوتي. إيقافه يخفي الزر فقط ولا يمس أي بيانات.</p>
+      </Card>
       <Card className="flex flex-col gap-2 p-4">
         <p className="font-extrabold">ألوان البطاقتين الرئيسيتين</p>
-        <p className="text-xs text-muted">تُغيَّر من أيقونة اللوحة على كل بطاقة في الصفحة الرئيسية، وتسري على كل الأشهر.</p>
+        <p className="text-xs text-muted">تُغيَّر من أيقونة اللوحة على بطاقة الرصيد في صفحة «التفاصيل»، وتسري على كل الأشهر.</p>
         {cards.map(([k, label]) => (
           <div key={k} className="flex items-center gap-2 rounded-xl bg-surface2 px-3 py-2">
             <span className="h-6 w-6 shrink-0 rounded-md border border-line" style={{ background: st.cardColors[k] || '#EDE4FF' }} />

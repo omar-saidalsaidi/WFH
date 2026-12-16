@@ -4,7 +4,7 @@ import {
   Wallet, Plus, Pencil, Check, X, Trash2, Printer, RotateCcw, CircleCheck, Search, Share2, FileText,
   House, ChartPie, ReceiptText, TriangleAlert, Landmark, Smartphone, CreditCard, Users, Building2, HandCoins,
   PiggyBank, Wifi, Zap, Droplets, Fuel, Utensils, ShoppingCart, Popcorn, Wrench, WashingMachine, Scissors,
-  Stethoscope, Siren, Tag, Flame, ChevronDown, Copy, Layers, Download, LoaderCircle, ExternalLink, Settings2, CalendarDays, CalendarPlus, LayoutGrid, Palette, ListTree, ChevronLeft,
+  Stethoscope, Siren, Tag, Flame, ChevronDown, Copy, Layers, Download, LoaderCircle, ExternalLink, Settings2, CalendarDays, CalendarPlus, LayoutGrid, Palette, ListTree, ChevronLeft, Mic,
 } from 'lucide-react';
 import {
   COMPARE_IDS, STORAGE_KEY, STORE_KEY, dateLabel, dayHeading, defaultState, fmt, fmtShort, loadStore, monthFromTemplate, nextPeriod,
@@ -28,6 +28,7 @@ import { linksTo, itemLinks } from './links.js';
 import { entryFor, pushAudit, undoEntry, markUndone } from './audit.js';
 import { ManageSectionsSheet, SectionRenameSheet } from './sectionsView.jsx';
 import { ColorPicker } from './colorView.jsx';
+import { VoiceSheet } from './voiceView.jsx';
 import { KINDS, KIND_ORDER } from './insights.js';
 import { monthWorkbook, annualWorkbook, shareOrDownload } from './exporters.js';
 
@@ -127,6 +128,7 @@ export default function App() {
   const [tab, setTab] = useState(() => { try { return sessionStorage.getItem('st4-tab') || 'home'; } catch (e) { return 'home'; } });
   const [report, setReport] = useState(false);
   const [sheet, setSheet] = useState(null);
+  const [voice, setVoice] = useState(false);
   const [toast, setToast] = useState('');
 
   // الحفظ لا يستبدل تعديلات نافذة أخرى: إن تغيّر المحفوظ منذ آخر قراءة/كتابة هنا، تُحمَّل النسخة الأحدث بدل الكتابة فوقها
@@ -215,6 +217,9 @@ export default function App() {
 
   const act = {
     addTx: (tx) => setState((s) => ({ ...s, transactions: [...s.transactions, { ...tx, id: uid(), created: Date.now() }] })),
+    // المسار نفسه لسجل دورة محددة (التسجيل الصوتي بتاريخ يقع في دورة أخرى محفوظة): معرّف فريد ووقت إدخال
+    addTxTo: (monthId, tx) => setStore((st) => ({ ...st, months: st.months.map((m) => (m.id === monthId ? { ...m, transactions: [...m.transactions, { ...tx, id: uid(), created: Date.now() }] } : m)) })),
+    saveIncomeTo: (monthId, inc) => setStore((st) => ({ ...st, months: st.months.map((m) => (m.id === monthId ? { ...m, incomes: [...(m.incomes || []).filter((x) => x.id !== inc.id), inc] } : m)) })),
     delTx: (id) => {
       const t = state.transactions.find((x) => x.id === id);
       return change(`حذف عملية ${t ? fmtShort(t.amount) : ''} ر.ع (${t ? dateLabel(t.date) : ''})`, (m) => ({ ok: !!t, month: { ...m, transactions: m.transactions.filter((x) => x.id !== id) } }));
@@ -305,7 +310,12 @@ export default function App() {
 
       <main className="gutter mx-auto flex max-w-md flex-col gap-5 pt-4 pb-28">
         {(tab === 'home' || tab === 'details') && <CriticalBanners items={notif.banners} onShow={showItem} onHide={notif.hide} />}
-        {tab === 'home' && <MinimalHome data={data} cycle={cycle} onManual={() => openSheet()} onDetails={() => setTab('details')} />}
+        {tab === 'home' && <MinimalHome data={data} cycle={cycle} onManual={() => openSheet()} onDetails={() => setTab('details')}
+          voice={store.settings.voice !== false ? (
+            <button type="button" onClick={() => setVoice(true)} aria-label="تسجيل صوتي" className="home-voice flex h-16 items-center justify-center gap-2 rounded-2xl border-2 border-accent bg-surface text-[16px] font-extrabold text-accent active:scale-[.98] transition">
+              <Mic size={21} strokeWidth={2.5} />تسجيل صوتي
+            </button>
+          ) : null} />}
         {tab === 'details' && <HomeTab data={data} store={store} month={state} act={act} notify={setToast} openSheet={openSheet} critByItem={critByItem} focus={focus} />}
         {tab === 'stats' && <StatsTab data={data} store={store} />}
         {tab === 'tools' && <ToolsTab store={store} month={state} act={act} notify={setToast} view={toolView} setView={setToolView} openReport={(m) => { setReportMode(m); setReport(true); }} />}
@@ -325,6 +335,17 @@ export default function App() {
           onSave={(tx, name) => { act.addTx(tx); setSheet(null); setToast(`سُجّل ${fmtShort(tx.amount)} ر.ع على ${name}`); }} />
       )}
 
+      {voice && (
+        <VoiceSheet store={store} month={state} cats={data.allCats} cards={data.meta.cards} onClose={() => setVoice(false)}
+          today={`${muscatToday.y}-${String(muscatToday.m).padStart(2, '0')}-${String(muscatToday.d).padStart(2, '0')}`}
+          onSave={(r) => {
+            // مسارات الحفظ نفسها: عملية بمعرّف فريد في سجل دورتها، أو دخل/سلفة عبر buildIncome
+            if (r.kind === 'tx') act.addTxTo(r.monthId, r.tx);
+            else { if (r.debt) act.saveDebt(r.debt); act.saveIncomeTo(r.monthId, r.entry); }
+            setVoice(false); setTab('home');
+            setToast(`سُجّل ${fmtShort(r.amount)} ر.ع: ${r.label}${r.other ? ` في «${r.monthLabel}»` : ''}`);
+          }} />
+      )}
       {notifOpen && <NotificationCurtain notif={notif} headerRef={headerRef} onClose={() => setNotifOpen(false)} onShowItem={showItem} />}
       {report && <ReportModal data={data} store={store} mode={reportMode} onClose={() => { setReport(false); setReportMode('month'); }} notify={setToast} />}
       {monthSheet && (

@@ -78,7 +78,10 @@ input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; }
 @keyframes fadeonly { from { opacity: 0; } to { opacity: 1; } }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 @keyframes sheet { from { transform: translateY(60px); opacity: .5; } to { transform: none; opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .fade-in, .toast-in, .sheet-in, .backdrop-in { animation: none; } * { transition: none !important; } }
+/* الاستماع: حلقة هادئة حول الميكروفون (تتوقف بانتهاء الاستماع) */
+@keyframes voicering { 0% { box-shadow: 0 0 0 0 rgb(var(--accent) / .35); } 100% { box-shadow: 0 0 0 18px rgb(var(--accent) / 0); } }
+.voice-on { animation: voicering 1.6s ease-out infinite; }
+@media (prefers-reduced-motion: reduce) { .voice-on { animation: none; } .fade-in, .toast-in, .sheet-in, .backdrop-in { animation: none; } * { transition: none !important; } }
 
 /* جداول التقرير */
 .rtable { width: 100%; border-collapse: collapse; font-size: 12px; }

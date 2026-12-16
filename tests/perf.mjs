@@ -41,7 +41,8 @@ for (let r = 0; r < RUNS; r++) {
     window.__perf = { long: [], ready: null };
     try { new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__perf.long.push([e.startTime, e.duration]); }).observe({ type: 'longtask', buffered: true }); } catch (e) { /* */ }
     const probe = () => {
-      if (!window.__perf.ready && document.querySelector('[aria-label^="تسجيل مصروف على "]') && document.querySelector('.balance-card, .salary-card')) { window.__perf.ready = performance.now(); mo.disconnect(); }
+      // الشاشة الأولى جاهزة: اللوحة القديمة (بنود + بطاقة الرصيد) أو الرئيسية المبسّطة (الرصيد الفعلي)
+      if (!window.__perf.ready && ((document.querySelector('[aria-label^="تسجيل مصروف على "]') && document.querySelector('.balance-card, .salary-card')) || document.querySelector('.home-balance'))) { window.__perf.ready = performance.now(); mo.disconnect(); }
     };
     const mo = new MutationObserver(probe);
     mo.observe(document, { childList: true, subtree: true });
