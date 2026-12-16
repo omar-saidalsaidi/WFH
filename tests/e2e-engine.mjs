@@ -8,6 +8,9 @@ import { novStore } from './fixtures/nov2026.mjs';
 const require = createRequire(import.meta.url);
 const { chromium, devices } = require('playwright');
 const URL = `file://${path.resolve('index.html')}`;
+
+// الواجهة المبسّطة: البنود والمؤشرات التفصيلية انتقلت من «الرئيسية» إلى «التفاصيل» (دون تغيير محتواها)
+const toDetails = async (p) => { const b = p.getByRole('navigation').getByText('التفاصيل', { exact: true }); if (await b.count()) { await b.click(); await p.waitForTimeout(30); } };
 let failed = 0, passed = 0;
 const check = (name, cond, extra = '') => { if (cond) { passed++; console.log(`  ✓ ${name}`); } else { failed++; console.log(`  ✗ ${name} ${extra}`); } };
 const section = (t) => console.log(t);
@@ -39,12 +42,13 @@ p.on('pageerror', (e) => errs.push(e.message));
 p.on('console', (m) => m.type() === 'error' && !/net::ERR|Failed to load resource/.test(m.text()) && errs.push(m.text()));
 await p.clock.install({ time: new Date('2026-12-16T12:00:00+04:00') });
 await p.goto(URL); await p.clock.runFor(600);
+await toDetails(p);
 
 const store = () => p.evaluate(() => JSON.parse(localStorage.getItem('salary-tracker-omr-v4')));
 const nav = async (t) => { await p.getByRole('navigation').getByText(t, { exact: true }).click(); await p.clock.runFor(250); };
 const tool = async (name) => { await nav('الأدوات'); if (await p.getByRole('button', { name: 'رجوع للأدوات' }).count()) { await p.getByRole('button', { name: 'رجوع للأدوات' }).click(); await p.clock.runFor(150); } await p.getByRole('button', { name }).click(); await p.clock.runFor(400); };
 const main = async () => flat(await p.locator('main').innerText());
-const openItem = async (name) => { await nav('الرئيسية'); await p.getByRole('button', { name: `تعديل ${name}` }).first().click(); await p.clock.runFor(300); };
+const openItem = async (name) => { await nav('التفاصيل'); await p.getByRole('button', { name: `تعديل ${name}` }).first().click(); await p.clock.runFor(300); };
 const tile = async (label) => {
   const esc = label.replace(/[()]/g, (c) => `\\${c}`);
   const t = await p.locator('article p.text-muted', { hasText: new RegExp(`^${esc}$`) }).first().locator('xpath=..').innerText();
@@ -96,7 +100,7 @@ s = await store(); nov = s.months.find((m) => m.id === 'nov');
 check('سداد نوفمبر المنقول مختوم بمعرّف الدين (debtId)', nov.transactions.find((t) => t.amount === 100 && t.date === '2026-11-24' && t.catId === 'rent')?.debtId === 'd1');
 
 section('3ب) تسجيل سداد صريح على بند عام');
-await nav('الرئيسية');
+await nav('التفاصيل');
 await p.getByRole('button', { name: 'تسجيل مصروف على الإيجار' }).first().click(); await p.clock.runFor(300);
 check('حقل «ارتباط العملية» ظاهر وافتراضه «بلا ربط» لبند غير مخصص', (await p.locator('#f-link').inputValue()) === 'none');
 await p.fill('#f-amount', '40');
@@ -104,7 +108,7 @@ await p.locator('#f-link').selectOption('d:d1');
 await p.getByRole('button', { name: /^حفظ/ }).first().click(); await p.clock.runFor(400);
 d = await debtText();
 check('السداد الصريح 40 يُنقص الدين إلى 760 (اختيار المستخدم، لا الدمج)', /760(\.000)?/.test(d), d.slice(0, 300));
-await nav('الرئيسية');
+await nav('التفاصيل');
 await p.getByRole('button', { name: 'تسجيل مصروف على الإيجار' }).first().click(); await p.clock.runFor(300);
 await p.fill('#f-amount', '5');
 await p.getByRole('button', { name: /^حفظ/ }).first().click(); await p.clock.runFor(400);
@@ -190,7 +194,7 @@ const H = Object.fromEntries(hv), T = Object.fromEntries(allTiles);
 const pairs = [['إجمالي الدخل', 'إجمالي الدخل'], ['إجمالي الأموال المتاحة', 'إجمالي الأموال المتاحة'], ['إجمالي المخصصات', 'إجمالي المخصصات'], ['صافي المصروفات والتحويلات', 'المصروفات والتحويلات (صافي)'], ['الرصيد الفعلي المتاح للصرف', 'الرصيد الفعلي المتاح للصرف'], ['المتبقي بعد المخصصات', 'المتبقي بعد المخصصات'], ['صافي المتبقي من المخصصات', 'صافي المتبقي من المخصصات'], ['المتوقع نهاية الدورة', 'المتوقع نهاية الدورة إن صُرفت بقية المخصصات'], ['الادخار والطوارئ', 'إجمالي المدخر والمحتجز'], ['المصروفات الاستهلاكية', 'المصروفات الفعلية باستثناء الادخار والطوارئ']];
 const diff = pairs.filter(([h, t]) => !H[h] || !T[t] || Number(H[h]) !== Number(T[t].replace('−', '-')));
 check(`${pairs.length} مؤشراً متطابقة بين لوحة الفحص والتقرير (مصدر PDF)`, diff.length === 0, JSON.stringify(diff.map(([h, t]) => [h, H[h], T[t]])));
-const bal = await (async () => { await nav('الرئيسية'); return flat(await p.locator('.balance-card').innerText()); })();
+const bal = await (async () => { await nav('التفاصيل'); return flat(await p.locator('.balance-card').innerText()); })();
 check('بطاقة الرصيد في اللوحة = التقرير', bal.includes(r3.balance.replace('−', '-')) || bal.includes(r3.balance), bal.slice(0, 200));
 
 await ctx.close();

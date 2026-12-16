@@ -9,6 +9,9 @@ const { chromium, devices } = require('playwright');
 const OUT = process.env.OUT || path.resolve('tests/.out');
 mkdirSync(OUT, { recursive: true });
 const URL = `file://${path.resolve('index.html')}`;
+
+// الواجهة المبسّطة: البنود والمؤشرات التفصيلية انتقلت من «الرئيسية» إلى «التفاصيل» (دون تغيير محتواها)
+const toDetails = async (p) => { const b = p.getByRole('navigation').getByText('التفاصيل', { exact: true }); if (await b.count()) { await b.click(); await p.waitForTimeout(30); } };
 let failed = 0, passed = 0;
 const area = {}; let cur = '';
 const check = (name, cond, extra = '') => { area[cur] = area[cur] || { ok: 0, fail: 0 }; area[cur][cond ? 'ok' : 'fail']++; if (cond) { passed++; console.log(`  ✓ ${name}`); } else { failed++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -36,6 +39,7 @@ async function open({ data, time = '2026-11-25T10:00:00+04:00', scheme = 'light'
   await p.goto(URL);
   await p.evaluate((v) => { localStorage.clear(); sessionStorage.clear(); localStorage.setItem('salary-tracker-omr-v4', JSON.stringify(v)); }, data || storeWith([tx('rent', 300)]));
   await p.reload(); await p.clock.runFor(600);
+  await toDetails(p);
   return p;
 }
 const store = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('salary-tracker-omr-v4')));
@@ -71,7 +75,7 @@ await p.getByRole('button', { name: 'حذف مكافأة' }).click(); await p.ge
 let s = await store(p);
 check('حذف مدخل دخل', month(s, 'cur').incomes.length === 1);
 check('الراتب الأساسي مستقل ومحفوظ للشهر الحالي فقط', month(s, 'cur').salary === 800 && month(s, 'prev').salary === 760 && month(s, 'prev').incomes.length === 0);
-await nav(p, 'الرئيسية');
+await nav(p, 'التفاصيل');
 let sm = await summary(p);
 check('تحديث فوري للصفحة الرئيسية (800 + 60 = 860، الرصيد 560)', sm.includes('إجمالي الدخل 860') && sm.includes('560.00'), sm);
 await p.getByRole('button', { name: 'تصدير / طباعة التقرير' }).click(); await p.clock.runFor(300);
@@ -144,13 +148,13 @@ for (const [amt, over, excess] of [[649.999, false], [650, false], [650.001, tru
 p = await open({ data: storeWith([tx('rent', 300), tx('food', 370)]) });
 await nav(p, 'الأدوات'); await p.getByRole('button', { name: /إدارة الراتب والدخل/ }).click(); await p.clock.runFor(300);
 await p.fill('#inc-name', 'مكافأة كبيرة'); await p.fill('#inc-amount', '500'); await p.getByRole('button', { name: 'إضافة الدخل' }).click(); await p.clock.runFor(150);
-await nav(p, 'الرئيسية');
+await nav(p, 'التفاصيل');
 let r = await spend(p);
 check('الدخل الإضافي لا يرفع الحد (ما زال تجاوز 20.000)', r.over && r.text.includes('20.000'), r.text);
 check('الحد مستقل عن الرصيد (الرصيد موجب والتحذير قائم)', (await summary(p)).includes('590.00') && r.over);
 await nav(p, 'السجل');
 await p.getByRole('button', { name: 'حذف العملية' }).first().click(); await p.getByRole('button', { name: 'تأكيد' }).click(); await p.clock.runFor(200);
-await nav(p, 'الرئيسية');
+await nav(p, 'التفاصيل');
 r = await spend(p);
 check('حذف دفعة يحدّث التحذير فوراً (يختفي)', !r.over, r.text);
 await p.getByRole('navigation').getByRole('button', { name: 'تسجيل مصروف' }).click(); await p.clock.runFor(300);
@@ -161,11 +165,11 @@ await nav(p, 'الأدوات'); await p.getByRole('button', { name: 'رجوع ل
 await p.getByRole('button', { name: /إعدادات الراتب والمظهر/ }).click(); await p.clock.runFor(300);
 check('إعداد «حد التنبيه للمصروف الفعلي» بقيمة 650', (await p.locator('#set-spend-limit').inputValue()) === '650');
 await p.fill('#set-spend-limit', '720'); await p.getByRole('button', { name: 'حفظ', exact: true }).nth(1).click(); await p.clock.runFor(150);
-await nav(p, 'الرئيسية');
+await nav(p, 'التفاصيل');
 check('رفع الحد يعيد الحساب فوراً (لا تحذير عند 700.5)', !(await spend(p)).over);
 await nav(p, 'الأدوات');
 await p.fill('#set-spend-limit', '690.25'); await p.getByRole('button', { name: 'حفظ', exact: true }).nth(1).click(); await p.clock.runFor(150);
-await nav(p, 'الرئيسية');
+await nav(p, 'التفاصيل');
 r = await spend(p);
 check('حد مخصص 690.250 => تجاوز 10.250', r.over && r.text.includes('10.250'), r.text);
 await p.reload(); await p.clock.runFor(400);
@@ -175,7 +179,7 @@ check('القيمة المحفوظة تظهر في الإعداد', (await p.loc
 await p.fill('#set-spend-limit', '-3'); await p.getByRole('button', { name: 'حفظ', exact: true }).nth(1).click();
 check('رفض قيمة غير صالحة', await p.getByText('أدخل مبلغاً أكبر من صفر.').isVisible() && (await store(p)).settings.spendLimit === 690.25);
 await p.getByRole('button', { name: 'استعادة الحد الافتراضي (650 ر.ع)' }).click(); await p.clock.runFor(150);
-await nav(p, 'الرئيسية');
+await nav(p, 'التفاصيل');
 r = await spend(p);
 check('استعادة الافتراضي 650 => تجاوز 50.500', (await store(p)).settings.spendLimit === 650 && r.text.includes('50.500'));
 await p.getByRole('button', { name: /تغيير الشهر/ }).click(); await p.getByRole('radio', { name: /راتب شهر 2026-10/ }).click(); await p.clock.runFor(300);

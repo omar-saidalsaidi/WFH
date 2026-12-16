@@ -7,6 +7,9 @@ import { novStore, novMonth } from './fixtures/nov2026.mjs';
 const require = createRequire(import.meta.url);
 const { chromium, devices } = require('playwright');
 const URL = `file://${path.resolve('index.html')}`;
+
+// الواجهة المبسّطة: البنود والمؤشرات التفصيلية انتقلت من «الرئيسية» إلى «التفاصيل» (دون تغيير محتواها)
+const toDetails = async (p) => { const b = p.getByRole('navigation').getByText('التفاصيل', { exact: true }); if (await b.count()) { await b.click(); await p.waitForTimeout(30); } };
 let failed = 0, passed = 0;
 const check = (name, cond, extra = '') => { if (cond) { passed++; console.log(`  ✓ ${name}`); } else { failed++; console.log(`  ✗ ${name} ${extra}`); } };
 const flat = (s) => s.replace(/\s+/g, ' ').replace(/,/g, '');
@@ -35,13 +38,14 @@ async function open(data, ctx0) {
   await p.clock.install({ time: new Date('2026-12-16T10:00:00+04:00') });
   await ctx.addInitScript((v) => { if (sessionStorage.getItem('seeded')) return; localStorage.clear(); localStorage.setItem('salary-tracker-omr-v4', v); sessionStorage.setItem('seeded', '1'); }, JSON.stringify(data));
   await p.goto(URL); await p.clock.runFor(600);
+  await toDetails(p);
   return p;
 }
 const store = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('salary-tracker-omr-v4')));
 const ls = (p, k) => p.evaluate((k) => JSON.parse(localStorage.getItem(k) || 'null'), k);
 const nav = async (p, t) => { await p.getByRole('navigation').getByText(t, { exact: true }).click(); await p.clock.runFor(250); };
 const tool = async (p, name) => { await nav(p, 'الأدوات'); if (await p.getByRole('button', { name: 'رجوع للأدوات' }).count()) { await p.getByRole('button', { name: 'رجوع للأدوات' }).click(); await p.clock.runFor(150); } await p.getByRole('button', { name }).click(); await p.clock.runFor(300); };
-const balance = async (p) => { await nav(p, 'الرئيسية'); return flat(await p.locator('.balance-card').innerText()); };
+const balance = async (p) => { await nav(p, 'التفاصيل'); return flat(await p.locator('.balance-card').innerText()); };
 
 console.log('1) الكشف والتصحيح بعد موافقة صريحة');
 let p = await open(seed());

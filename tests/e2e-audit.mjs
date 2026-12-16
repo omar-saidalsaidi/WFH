@@ -12,6 +12,9 @@ const XLSX = require('xlsx');
 const OUT = process.env.OUT || path.resolve('tests/.out');
 mkdirSync(OUT, { recursive: true });
 const URL = `file://${path.resolve('index.html')}`;
+
+// الواجهة المبسّطة: البنود والمؤشرات التفصيلية انتقلت من «الرئيسية» إلى «التفاصيل» (دون تغيير محتواها)
+const toDetails = async (p) => { const b = p.getByRole('navigation').getByText('التفاصيل', { exact: true }); if (await b.count()) { await b.click(); await p.waitForTimeout(30); } };
 let failed = 0, passed = 0;
 const area = {}; let cur = '';
 const check = (name, cond, extra = '') => { area[cur] = area[cur] || { ok: 0, fail: 0 }; area[cur][cond ? 'ok' : 'fail']++; if (cond) { passed++; console.log(`  ✓ ${name}`); } else { failed++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -29,6 +32,7 @@ async function open(data = novStore(), scheme = 'light') {
   await p.goto(URL);
   await p.evaluate((v) => { localStorage.clear(); sessionStorage.clear(); localStorage.setItem('salary-tracker-omr-v4', JSON.stringify(v)); }, data);
   await p.reload(); await p.clock.runFor(600);
+  await toDetails(p);
   return p;
 }
 const store = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('salary-tracker-omr-v4')));
@@ -93,7 +97,7 @@ const sv = flat(await p.locator('.savings-card').innerText());
 check('إدارة الادخار: الادخار 50، الطوارئ 100، المحتجز 150، 18.94٪', sv.includes('الادخار الفعلي 50') && sv.includes('صندوق الطوارئ 100') && sv.includes('إجمالي المدخر والمحتجز 150') && sv.includes('18.94٪'), sv);
 check('بندا الادخار والطوارئ مصنفان', (await p.getByText('ادخار · الالتزامات الثابتة').count()) === 1 && (await p.getByText('صندوق طوارئ · الالتزامات الثابتة').count()) === 1);
 // التنبيهات الذكية
-await nav(p, 'الرئيسية');
+await nav(p, 'التفاصيل');
 await p.locator('.notif-bell').click(); await p.clock.runFor(200);
 const nt = flat(await p.getByRole('dialog', { name: 'التنبيهات' }).innerText());
 check('تنبيه: عجز في الميزانية المخططة (89.101، 89.89٪)', nt.includes('عجز في الميزانية المخططة') && nt.includes('89.101') && nt.includes('89.89٪'), nt);
@@ -129,7 +133,7 @@ check('العمليات الجديدة محفوظة بنوعها، والقدي�
 const wrow = p.locator('main li', { hasText: 'سحب من ادخار أو طوارئ' });
 await wrow.getByRole('button', { name: 'حذف العملية' }).click();
 await wrow.getByRole('button', { name: 'تأكيد' }).click(); await p.clock.runFor(200);
-await nav(p, 'الرئيسية');
+await nav(p, 'التفاصيل');
 const left = (await store(p)).months[0].transactions;
 check('حذف السحب يعيد الحساب فوراً (48.067 − 30 = 18.067)', !left.some((t) => t.type === 'withdrawal') && left.length === seeded.months[0].transactions.length + 2 && (await home(p)).includes('18.067'));
 // خطأ: سحب من بند استهلاكي غير ممكن
@@ -145,7 +149,7 @@ section('3) دورة الراتب الممتدة وحد السيولة');
 p = await open();
 await nav(p, 'الأدوات'); await p.getByRole('button', { name: /إعدادات الراتب والمظهر/ }).click(); await p.clock.runFor(300);
 await p.fill('#set-safe-balance', '50'); await p.locator('#set-safe-balance').locator('xpath=../..').getByRole('button', { name: 'حفظ' }).click(); await p.clock.runFor(300);
-await nav(p, 'الرئيسية');
+await nav(p, 'التفاصيل');
 await p.locator('.notif-bell').click(); await p.clock.runFor(200);
 check('حد السيولة الآمنة 50: تنبيه لأن الرصيد 13.567', flat(await p.getByRole('dialog', { name: 'التنبيهات' }).innerText()).includes('الرصيد أقل من حد السيولة الآمنة'));
 check('حد السيولة محفوظ', (await store(p)).settings.safeBalance === 50);

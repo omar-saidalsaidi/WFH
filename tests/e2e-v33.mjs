@@ -9,6 +9,9 @@ const { chromium, devices } = require('playwright');
 const OUT = process.env.OUT || path.resolve('tests/.out');
 mkdirSync(OUT, { recursive: true });
 const URL = `file://${path.resolve('index.html')}`;
+
+// الواجهة المبسّطة: البنود والمؤشرات التفصيلية انتقلت من «الرئيسية» إلى «التفاصيل» (دون تغيير محتواها)
+const toDetails = async (p) => { const b = p.getByRole('navigation').getByText('التفاصيل', { exact: true }); if (await b.count()) { await b.click(); await p.waitForTimeout(30); } };
 let failed = 0, passed = 0;
 const area = {}; let cur = '';
 const check = (name, cond, extra = '') => { area[cur] = area[cur] || { ok: 0, fail: 0 }; area[cur][cond ? 'ok' : 'fail']++; if (cond) { passed++; console.log(`  ✓ ${name}`); } else { failed++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -42,6 +45,7 @@ async function open({ data, time = '2026-11-25T10:00:00+04:00', scheme = 'light'
     localStorage.clear(); localStorage.setItem('salary-tracker-omr-v4', v); sessionStorage.setItem('e2e-seeded', '1');
   }, JSON.stringify(data || storeWith([tx('rent', 300), tx('saving', 30), tx('food', 120)])));
   await p.goto(URL); await p.clock.runFor(600);
+  await toDetails(p);
   return p;
 }
 const store = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('salary-tracker-omr-v4')));
@@ -74,7 +78,7 @@ check('أداة لون بطاقة الراتب في الأدوات', await p.get
 await p.fill('#salary-input', '800'); await p.getByRole('button', { name: 'حفظ الراتب' }).click(); await p.clock.runFor(150);
 await p.fill('#inc-name', 'مكافأة'); await p.fill('#inc-amount', '100'); await p.getByRole('button', { name: 'إضافة الدخل' }).click(); await p.clock.runFor(150);
 check('بطاقة الراتب تتحدث فوراً (800 + 100 = 900)', (await p.locator('.salary-card').innerText()).replace(/\s+/g, ' ').includes('إجمالي الدخل 900'));
-await nav(p, 'الرئيسية');
+await nav(p, 'التفاصيل');
 check('الرئيسية تتحدث فوراً (900 − 450 = 450)', (await p.locator('.balance-card').innerText()).replace(/,/g, '').includes('450.00'));
 await tool(p, /إدارة الادخار/);
 const sv = (await p.locator('.savings-card').innerText()).replace(/\s+/g, ' ');
@@ -83,7 +87,7 @@ check('بطاقة التوقع انتقلت إلى قسم الادخار', await
 await p.getByRole('button', { name: 'تعديل مخصص الادخار' }).click(); await p.fill('#sv-saving', '60'); await p.getByRole('button', { name: 'حفظ المخصص' }).click(); await p.clock.runFor(150);
 let s = await store(p);
 check('تعديل مخصص الادخار للشهر الحالي فقط', s.months.find((m) => m.id === 'cur').categories.find((c) => c.id === 'saving').budget === 60 && s.months.find((m) => m.id === 'prev').categories.find((c) => c.id === 'saving').budget === 50);
-check('الادخار ما زال ضمن المصروف الفعلي (450)', (await (async () => { await nav(p, 'الرئيسية'); return (await p.locator('.spend-tile').innerText()).includes('450'); })()));
+check('الادخار ما زال ضمن المصروف الفعلي (450)', (await (async () => { await nav(p, 'التفاصيل'); return (await p.locator('.spend-tile').innerText()).includes('450'); })()));
 await p.getByRole('button', { name: 'تصدير / طباعة التقرير' }).click(); await p.clock.runFor(300);
 check('الادخار في تقرير PDF كما هو', /الادخار.*60 30 30 50٪/.test((await p.locator('article').innerText()).replace(/\s+/g, ' ')));
 await p.keyboard.press('Escape'); await p.clock.runFor(150);
@@ -129,7 +133,7 @@ const ns1 = await notifStore(p);
 await p.reload(); await p.clock.runFor(500);
 bl = await bell(p);
 check('حالة المقروء محفوظة بعد إعادة التشغيل (جرس أبيض)', !bl.unread && bl.color === WHITE);
-for (const step of ['التحليل', 'الأدوات', 'السجل', 'الرئيسية']) await nav(p, step);
+for (const step of ['التحليل', 'الأدوات', 'السجل', 'التفاصيل']) await nav(p, step);
 await p.getByRole('button', { name: /تغيير الشهر/ }).click(); await p.getByRole('radio', { name: /راتب شهر 2026-10/ }).click(); await p.clock.runFor(300);
 await p.getByRole('button', { name: /تغيير الشهر/ }).click(); await p.getByRole('radio', { name: /راتب شهر 2026-11/ }).click(); await p.clock.runFor(300);
 await p.reload(); await p.clock.runFor(500);
@@ -148,7 +152,7 @@ await p.locator('.notif-bell').click(); await p.clock.runFor(150);
 const finBefore = JSON.stringify((await store(p)).months);
 await nav(p, 'السجل');
 await p.getByRole('button', { name: 'حذف العملية' }).first().click(); await p.getByRole('button', { name: 'تأكيد' }).click(); await p.clock.runFor(200);
-await nav(p, 'الرئيسية');
+await nav(p, 'التفاصيل');
 check('حذف الدفعة يزيل التحذير المالي فوراً', !(await spendOver(p)));
 await p.getByRole('navigation').getByRole('button', { name: 'تسجيل مصروف' }).click(); await p.clock.runFor(300);
 await p.selectOption('#f-cat', 'food'); await p.fill('#f-amount', '255'); await p.getByRole('button', { name: 'حفظ وخصم المبلغ' }).click(); await p.clock.runFor(300);

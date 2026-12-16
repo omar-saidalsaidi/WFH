@@ -6,6 +6,9 @@ import { novStore } from './fixtures/nov2026.mjs';
 const require = createRequire(import.meta.url);
 const { chromium, devices } = require('playwright');
 const URL = `file://${path.resolve('index.html')}`;
+
+// الواجهة المبسّطة: البنود والمؤشرات التفصيلية انتقلت من «الرئيسية» إلى «التفاصيل» (دون تغيير محتواها)
+const toDetails = async (p) => { const b = p.getByRole('navigation').getByText('التفاصيل', { exact: true }); if (await b.count()) { await b.click(); await p.waitForTimeout(30); } };
 let failed = 0, passed = 0;
 const area = {}; let cur = '';
 const check = (name, cond, extra = '') => { area[cur] = area[cur] || { ok: 0, fail: 0 }; area[cur][cond ? 'ok' : 'fail']++; if (cond) { passed++; console.log(`  ✓ ${name}`); } else { failed++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -23,6 +26,7 @@ async function open({ data = novStore(), time = '2026-12-14T19:30:00+04:00', wid
   await p.goto(URL);
   await p.evaluate((v) => { localStorage.clear(); sessionStorage.clear(); localStorage.setItem('salary-tracker-omr-v4', JSON.stringify(v)); }, data);
   await p.reload(); await p.clock.runFor(600);
+  await toDetails(p);
   return p;
 }
 const store = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('salary-tracker-omr-v4')));
@@ -52,7 +56,7 @@ const debt = st.debts.find((d) => d.id === loan?.debtId);
 check('أُضيفت إلى الديون ومربوطة ببند «الدين»', debt && debt.opening === 5 && debt.asOf === '2026-12-14' && debt.linkedCatId === 'debt', JSON.stringify(debt));
 check('شارة «سلفة» والدخل الإضافي بلا تغيير (28.899)', flat(await p.locator('main').innerText()).includes('سلفة') && flat(await p.locator('main').innerText()).includes('الدخل 28.899'));
 check('بقية البيانات لم تتغير', JSON.stringify(nov.transactions) === JSON.stringify(before.months[0].transactions) && nov.salary === 763);
-await nav(p, 'الرئيسية');
+await nav(p, 'التفاصيل');
 let h = await balance(p);
 check('الرصيد 13.567 + 5 = 18.567 وإجمالي الدخل كما هو 791.899', h.includes('18.567') && h.includes('791.899') && h.includes('سلف 5.00'), h);
 // تقرير الشهر
@@ -65,7 +69,7 @@ await p.keyboard.press('Escape'); await p.clock.runFor(200);
 // السداد على بند «الدين» يُخصم من السلفة
 await tool(p, /الديون والالتزامات/);
 check('الدين يظهر بالمبلغ المتبقي 5', flat(await p.locator('main').innerText()).includes('سلفة'));
-await nav(p, 'الرئيسية');
+await nav(p, 'التفاصيل');
 await p.getByRole('navigation').getByRole('button', { name: 'تسجيل مصروف' }).click(); await p.clock.runFor(300);
 await p.selectOption('#f-cat', 'debt'); await p.fill('#f-amount', '2');
 await p.locator('form[aria-labelledby="sheet-title"] button[type="submit"]').click(); await p.clock.runFor(300);

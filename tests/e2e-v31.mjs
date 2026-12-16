@@ -11,6 +11,9 @@ const { chromium, devices } = require('playwright');
 const OUT = process.env.OUT || path.resolve('tests/.out');
 mkdirSync(OUT, { recursive: true });
 const URL = `file://${path.resolve('index.html')}`;
+
+// الواجهة المبسّطة: البنود والمؤشرات التفصيلية انتقلت من «الرئيسية» إلى «التفاصيل» (دون تغيير محتواها)
+const toDetails = async (p) => { const b = p.getByRole('navigation').getByText('التفاصيل', { exact: true }); if (await b.count()) { await b.click(); await p.waitForTimeout(30); } };
 let failed = 0, passed = 0;
 const area = {};
 let cur = '';
@@ -49,6 +52,7 @@ async function open({ scheme = 'light', data = seed, time = '2026-11-25T10:00:00
   await p.goto(URL);
   if (!keep) await p.evaluate((v) => { localStorage.clear(); sessionStorage.clear(); if (v) localStorage.setItem('salary-tracker-omr-v4', JSON.stringify(v)); }, data);
   await p.reload(); await p.clock.runFor(500);
+  await toDetails(p);
   return p;
 }
 const store = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('salary-tracker-omr-v4')));
@@ -66,7 +70,7 @@ const toIncome = async (pg) => {
   if (await pg.getByRole('button', { name: 'رجوع للأدوات' }).count()) { await pg.getByRole('button', { name: 'رجوع للأدوات' }).click(); await pg.clock.runFor(150); }
   await pg.getByRole('button', { name: /إدارة الراتب والدخل/ }).click(); await pg.clock.runFor(250);
 };
-const toHome = async (pg) => { await pg.getByRole('navigation').getByText('الرئيسية', { exact: true }).click(); await pg.clock.runFor(200); };
+const toHome = async (pg) => { await pg.getByRole('navigation').getByText('التفاصيل', { exact: true }).click(); await pg.clock.runFor(200); };
 const salCss = async () => { await toIncome(p); const c = await cardCss('.salary-card'); await toHome(p); return c; };
 let bal = await cardCss('.balance-card'), sal = await salCss();
 check('الافتراضي البنفسجي الفاتح (#EDE4FF) للبطاقتين', bal.bg.includes('rgb(237, 228, 255)') && sal.bg.includes('rgb(237, 228, 255)') && bal.ink === 'rgb(76, 52, 124)');
@@ -166,13 +170,13 @@ await q.getByRole('navigation').getByText('الأدوات', { exact: true }).cli
 await q.getByRole('button', { name: /إعدادات الراتب والمظهر/ }).click(); await q.clock.runFor(200);
 check('حقل «يوم صرف الراتب» بقيمة 23', (await q.locator('#set-pay-day').inputValue()) === '23');
 await q.fill('#set-pay-day', '31'); await q.getByRole('button', { name: 'حفظ', exact: true }).first().click(); await q.clock.runFor(200);
-await q.getByRole('navigation').getByText('الرئيسية', { exact: true }).click(); await q.clock.runFor(200);
+await q.getByRole('navigation').getByText('التفاصيل', { exact: true }).click(); await q.clock.runFor(200);
 check('يوم 31 في نوفمبر = آخر يوم (30 نوفمبر)', (await countdown(q)).includes('30 نوفمبر 2026') && (await countdown(q)).includes('5 أيام متبقية'));
 await q.getByRole('navigation').getByText('الأدوات', { exact: true }).click(); await q.clock.runFor(200);
 await q.fill('#set-pay-day', '0'); await q.getByRole('button', { name: 'حفظ', exact: true }).first().click();
 check('رفض يوم غير صالح', await q.getByText('أدخل يوماً بين 1 و31.').isVisible());
 await q.fill('#set-pay-day', '1'); await q.getByRole('button', { name: 'حفظ', exact: true }).first().click(); await q.clock.runFor(200);
-await q.getByRole('navigation').getByText('الرئيسية', { exact: true }).click(); await q.clock.runFor(200);
+await q.getByRole('navigation').getByText('التفاصيل', { exact: true }).click(); await q.clock.runFor(200);
 check('يوم صرف مخصص (1) يُحفظ ويُطبَّق', (await store(q)).settings.payDay === 1 && (await countdown(q)).includes('1 ديسمبر 2026'));
 await q.context().close();
 q = await open({ offline: true });
@@ -196,7 +200,7 @@ check('اكتمال الدفع ينقل البند للمكتملة (بالمخ�
 // حذف الدفعة => يعود للمستحقة
 await p.getByRole('navigation').getByText('السجل', { exact: true }).click(); await p.clock.runFor(200);
 await p.getByRole('button', { name: 'حذف العملية' }).first().click(); await p.getByRole('button', { name: 'تأكيد' }).click(); await p.clock.runFor(200);
-await p.getByRole('navigation').getByText('الرئيسية', { exact: true }).click(); await p.clock.runFor(200);
+await p.getByRole('navigation').getByText('التفاصيل', { exact: true }).click(); await p.clock.runFor(200);
 o = await order(p);
 check('حذف الدفعة يعيد البند للمستحقة', o.indexOf('المقاضي') === 1, o.join('،'));
 // تغيير المخصص يعيد الترتيب

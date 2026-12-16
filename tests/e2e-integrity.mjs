@@ -7,6 +7,9 @@ import { novStore } from './fixtures/nov2026.mjs';
 const require = createRequire(import.meta.url);
 const { chromium, devices } = require('playwright');
 const URL = `file://${path.resolve('index.html')}`;
+
+// الواجهة المبسّطة: البنود والمؤشرات التفصيلية انتقلت من «الرئيسية» إلى «التفاصيل» (دون تغيير محتواها)
+const toDetails = async (p) => { const b = p.getByRole('navigation').getByText('التفاصيل', { exact: true }); if (await b.count()) { await b.click(); await p.waitForTimeout(30); } };
 let failed = 0, passed = 0;
 const area = {}; let cur = '';
 const check = (name, cond, extra = '') => { area[cur] = area[cur] || { ok: 0, fail: 0 }; area[cur][cond ? 'ok' : 'fail']++; if (cond) { passed++; console.log(`  ✓ ${name}`); } else { failed++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -37,13 +40,14 @@ async function open({ data = seed(), width, ctx: given } = {}) {
     await ctx.addInitScript((v) => { if (sessionStorage.getItem('seeded')) return; localStorage.clear(); localStorage.setItem('salary-tracker-omr-v4', v); sessionStorage.setItem('seeded', '1'); }, JSON.stringify(data));
   }
   await p.goto(URL); await p.clock.runFor(600);
+  await toDetails(p);
   return p;
 }
 const store = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('salary-tracker-omr-v4')));
 const nov = async (p) => (await store(p)).months.find((m) => m.id === 'nov');
 const nav = async (p, t) => { await p.getByRole('navigation').getByText(t, { exact: true }).click(); await p.clock.runFor(250); };
 const tool = async (p, name) => { await nav(p, 'الأدوات'); if (await p.getByRole('button', { name: 'رجوع للأدوات' }).count()) { await p.getByRole('button', { name: 'رجوع للأدوات' }).click(); await p.clock.runFor(150); } await p.getByRole('button', { name }).click(); await p.clock.runFor(300); };
-const balanceCard = async (p) => { await nav(p, 'الرئيسية'); return flat(await p.locator('.balance-card').innerText()); };
+const balanceCard = async (p) => { await nav(p, 'التفاصيل'); return flat(await p.locator('.balance-card').innerText()); };
 const tile = async (p, label) => {
   const esc = label.replace(/[()]/g, (c) => `\\${c}`);
   const t = await p.locator('article p.text-muted', { hasText: new RegExp(`^${esc}$`) }).first().locator('xpath=..').innerText();
@@ -95,7 +99,7 @@ check('اللوحة تطابق التقرير بعد التعديل', (await bal
 
 // ================= 3) البنود: حذف بخيارات، دمج، نقل مخصص =================
 section('3) حذف البند ودمجه ونقل المخصص');
-const openItem = async (name) => { await nav(p, 'الرئيسية'); await p.getByRole('button', { name: `تعديل ${name}` }).first().click(); await p.clock.runFor(300); };
+const openItem = async (name) => { await nav(p, 'التفاصيل'); await p.getByRole('button', { name: `تعديل ${name}` }).first().click(); await p.clock.runFor(300); };
 await openItem('ترفيه');
 await p.getByRole('button', { name: 'حذف البند' }).click(); await p.clock.runFor(200);
 check('بند له عمليات: لوحة خيارات بدل الأرشفة الصامتة', await p.locator('#delete-item-panel').isVisible());

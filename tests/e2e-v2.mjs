@@ -11,6 +11,9 @@ const OUT = process.env.OUT || path.resolve('tests/.out');
 mkdirSync(OUT, { recursive: true });
 const URL = `file://${path.resolve('index.html')}`;
 
+// الواجهة المبسّطة: البنود والمؤشرات التفصيلية انتقلت من «الرئيسية» إلى «التفاصيل» (دون تغيير محتواها)
+const toDetails = async (p) => { const b = p.getByRole('navigation').getByText('التفاصيل', { exact: true }); if (await b.count()) { await b.click(); await p.waitForTimeout(30); } };
+
 let failed = 0, passed = 0;
 const check = (name, cond, extra = '') => { if (cond) { passed++; console.log(`  ✓ ${name}`); } else { failed++; console.log(`  ✗ ${name} ${extra}`); } };
 const pad = (n) => String(n).padStart(2, '0');
@@ -52,6 +55,7 @@ async function open(scheme, data) {
   await p.goto(URL);
   await p.evaluate((v) => { localStorage.clear(); sessionStorage.clear(); if (v) localStorage.setItem('salary-tracker-omr-v4', JSON.stringify(v)); }, data);
   await p.reload(); await p.waitForTimeout(400);
+  await toDetails(p);
   return p;
 }
 const store = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('salary-tracker-omr-v4')));

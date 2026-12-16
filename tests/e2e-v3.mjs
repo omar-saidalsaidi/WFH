@@ -12,6 +12,9 @@ const { chromium, devices } = require('playwright');
 const OUT = process.env.OUT || path.resolve('tests/.out');
 mkdirSync(OUT, { recursive: true });
 const URL = `file://${path.resolve('index.html')}`;
+
+// الواجهة المبسّطة: البنود والمؤشرات التفصيلية انتقلت من «الرئيسية» إلى «التفاصيل» (دون تغيير محتواها)
+const toDetails = async (p) => { const b = p.getByRole('navigation').getByText('التفاصيل', { exact: true }); if (await b.count()) { await b.click(); await p.waitForTimeout(30); } };
 const results = [];
 let failed = 0, passed = 0;
 const check = (area, name, cond, extra = '') => { results.push({ area, name, ok: !!cond }); if (cond) { passed++; console.log(`  ✓ ${name}`); } else { failed++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -59,6 +62,7 @@ async function open(scheme = 'light', data = v5, opts = {}) {
   await p.goto(URL);
   await p.evaluate((v) => { localStorage.clear(); sessionStorage.clear(); if (v) localStorage.setItem('salary-tracker-omr-v4', JSON.stringify(v)); }, data);
   await p.reload(); await p.waitForTimeout(400);
+  await toDetails(p);
   return { p, ctx };
 }
 const store = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('salary-tracker-omr-v4')));
@@ -102,7 +106,7 @@ await p.fill('#f-amount', '20'); await p.getByRole('button', { name: 'حفظ و�
 check('النسبة المتبقية', 'تحديث فوري بعد إضافة عملية (75٪ ← 50٪)', (await chipOf(p, 'بنزين السيارة').innerText()).includes('50٪'));
 await p.getByRole('navigation').getByText('السجل', { exact: true }).click();
 await p.getByRole('button', { name: 'حذف العملية' }).first().click(); await p.getByRole('button', { name: 'تأكيد' }).click();
-await p.getByRole('navigation').getByText('الرئيسية', { exact: true }).click(); await p.waitForTimeout(200);
+await p.getByRole('navigation').getByText('التفاصيل', { exact: true }).click(); await p.waitForTimeout(200);
 check('النسبة المتبقية', 'تحديث فوري بعد حذف العملية (عودة إلى 75٪)', (await chipOf(p, 'بنزين السيارة').innerText()).includes('75٪'));
 await p.screenshot({ path: `${OUT}/v3-home.png`, fullPage: true });
 
@@ -134,7 +138,7 @@ check('الدخل', 'حذف مدخل', month(await store(p), 'cur').incomes.leng
 await p.fill('#inc-name', 'خطأ'); await p.fill('#inc-amount', '-5'); await p.getByRole('button', { name: 'إضافة الدخل' }).click();
 check('الدخل', 'رفض مبلغ غير صالح', await p.getByText('أدخل مبلغاً أكبر من صفر.').isVisible() && month(await store(p), 'cur').incomes.length === 2);
 await p.screenshot({ path: `${OUT}/v3-income.png` });
-await p.getByRole('navigation').getByText('الرئيسية', { exact: true }).click(); await p.waitForTimeout(200);
+await p.getByRole('navigation').getByText('التفاصيل', { exact: true }).click(); await p.waitForTimeout(200);
 let h = await hero(p);
 // 760 + 150 = 910 − 297.5 = 612.5
 check('الدخل', 'إجمالي الدخل 910 والرصيد 612.5', h.includes('إجمالي الدخل 910') && h.includes('612.50'), h);
@@ -267,7 +271,7 @@ const nm = month(s, s.activeId);
 check('الأشهر', 'الشهر الجديد: الدخل المتكرر فقط', nm.incomes.length === 1 && nm.incomes[0].name === 'دخل آخر' && nm.incomes[0].amount === 50);
 check('الأشهر', 'الشهر الجديد يحتفظ بالألوان', nm.categories.find((c) => c.id === 'fuel').color === '#245B91' && nm.sections.find((x) => x.id === 'daily').color === '#FFE0B2');
 check('الأشهر', 'الشهر السابق لم يتغير', month(s, 'cur').incomes.length === 2);
-await p.getByRole('navigation').getByText('الرئيسية', { exact: true }).click(); await p.waitForTimeout(150);
+await p.getByRole('navigation').getByText('التفاصيل', { exact: true }).click(); await p.waitForTimeout(150);
 h = await hero(p);
 check('الأشهر', 'الشهر الجديد: راتب 760 + 50 = 810', h.includes('إجمالي الدخل 810'), h);
 await p.getByRole('button', { name: /تغيير الشهر/ }).click(); await p.getByRole('radio', { name: new RegExp(`راتب شهر ${P1}`) }).click(); await p.waitForTimeout(200);

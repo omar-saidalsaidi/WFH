@@ -9,6 +9,9 @@ const { chromium, devices } = require('playwright');
 const OUT = process.env.OUT || path.resolve('tests/.out');
 mkdirSync(OUT, { recursive: true });
 const URL = `file://${path.resolve('index.html')}`;
+
+// الواجهة المبسّطة: البنود والمؤشرات التفصيلية انتقلت من «الرئيسية» إلى «التفاصيل» (دون تغيير محتواها)
+const toDetails = async (p) => { const b = p.getByRole('navigation').getByText('التفاصيل', { exact: true }); if (await b.count()) { await b.click(); await p.waitForTimeout(30); } };
 let failed = 0, passed = 0;
 const area = {}; let cur = '';
 const check = (name, cond, extra = '') => { area[cur] = area[cur] || { ok: 0, fail: 0 }; area[cur][cond ? 'ok' : 'fail']++; if (cond) { passed++; console.log(`  ✓ ${name}`); } else { failed++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -41,6 +44,7 @@ async function open({ data = nov(), time = '2026-11-10T10:00:00+04:00', scheme =
   await p.goto(URL);
   await p.evaluate((v) => { localStorage.clear(); sessionStorage.clear(); localStorage.setItem('salary-tracker-omr-v4', JSON.stringify(v)); }, data);
   await p.reload(); await p.clock.runFor(600);
+  await toDetails(p);
   return p;
 }
 const store = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('salary-tracker-omr-v4')));
@@ -53,7 +57,7 @@ const pay = async (p, cat, amount, date) => {
   if (date) await p.fill('#f-date', date);
   await p.getByRole('button', { name: 'حفظ وخصم المبلغ' }).click(); await p.clock.runFor(300);
 };
-const delLast = async (p) => { await nav(p, 'السجل'); await p.getByRole('button', { name: 'حذف العملية' }).first().click(); await p.getByRole('button', { name: 'تأكيد' }).click(); await p.clock.runFor(200); await nav(p, 'الرئيسية'); };
+const delLast = async (p) => { await nav(p, 'السجل'); await p.getByRole('button', { name: 'حذف العملية' }).first().click(); await p.getByRole('button', { name: 'تأكيد' }).click(); await p.clock.runFor(200); await nav(p, 'التفاصيل'); };
 const bell = (p) => p.locator('.notif-bell').evaluate((el) => ({ state: el.dataset.state, color: getComputedStyle(el).color }));
 const banner = (p, kind) => p.locator(`.critical-banner[data-kind="${kind}"]`);
 const badge = (p, id) => p.locator(`#item-${id} .crit-badge`);
@@ -94,7 +98,7 @@ await toggleBell(p);
 check('الحذف لا يزيل الشريط ولا مؤشر البند', await banner(p, 'food').isVisible() && await badge(p, 'food').isVisible());
 const before = (await notifs(p)).items.length;
 await p.reload(); await p.clock.runFor(500);
-for (const t of ['التحليل', 'الأدوات', 'الرئيسية']) await nav(p, t);
+for (const t of ['التحليل', 'الأدوات', 'التفاصيل']) await nav(p, t);
 check('إعادة الفتح والتنقل لا تعيد إنشاء التنبيه', (await notifs(p)).items.length === before && (await bell(p)).color === WHITE && await banner(p, 'food').isVisible());
 await pay(p, 'food', 0.5);
 bl = await bell(p);
@@ -201,7 +205,7 @@ check('القيم الافتراضية: 3٪، 15، الأحد، البندان �
 check('ملخص اليوم والأسبوع الحاليين', (await p.locator('.crit-food-now').innerText()).includes('2.400') && (await p.locator('.crit-fuel-now').innerText()).includes('2026-11-08'));
 await p.fill('#crit-food-pct', '4'); await p.locator('#crit-food-pct').locator('xpath=../..').getByRole('button', { name: 'حفظ' }).click(); await p.clock.runFor(200);
 await p.fill('#crit-fuel-limit', '20'); await p.locator('#crit-fuel-limit').locator('xpath=../..').getByRole('button', { name: 'حفظ' }).click(); await p.clock.runFor(200);
-await nav(p, 'الرئيسية');
+await nav(p, 'التفاصيل');
 check('حدود مخصصة: 4٪ (3.200) و20 ر.ع تزيل التحذيرين', (await p.locator('.crit-badge').count()) === 0);
 let s = (await store(p)).settings.critical;
 check('الحفظ في الإعدادات', s.foodPct === 4 && s.fuelLimit === 20);
@@ -213,22 +217,22 @@ await p.getByRole('button', { name: /استعادة الإعدادات الاف�
 s = (await store(p)).settings.critical;
 check('استعادة الافتراضي', s.foodPct === 3 && s.fuelLimit === 15 && s.weekStart === 0 && s.foodOn && s.fuelOn);
 await p.uncheck('#crit-food-on'); await p.clock.runFor(150);
-await nav(p, 'الرئيسية');
+await nav(p, 'التفاصيل');
 check('تعطيل تنبيه الأكل يوقفه ويُبقي البنزين', (await badge(p, 'food').count()) === 0 && await badge(p, 'fuel').isVisible());
 await tool(p, /حدود الإنفاق والتنبيهات الحرجة/);
 await p.check('#crit-food-on'); await p.clock.runFor(150);
 await p.selectOption('#crit-week-start', '1'); await p.clock.runFor(150);
 check('بداية الأسبوع الاثنين: الأسبوع الحالي 9–15 نوفمبر', (await p.locator('.crit-fuel-now').innerText()).includes('2026-11-09 – 2026-11-15'));
-await nav(p, 'الرئيسية');
+await nav(p, 'التفاصيل');
 check('دفعة الاثنين 16 ر.ع ما زالت تحذيراً ضمن أسبوعها', await badge(p, 'fuel').isVisible());
 // اختيار بند آخر للأكل + إعادة التسمية لا تكسر المراقبة
 await tool(p, /حدود الإنفاق والتنبيهات الحرجة/);
 await p.selectOption('#crit-food-item', 'rent'); await p.clock.runFor(150);
-await nav(p, 'الرئيسية');
+await nav(p, 'التفاصيل');
 check('ربط الأكل ببند آخر (بالمعرّف)', (await badge(p, 'food').count()) === 0);
 await tool(p, /حدود الإنفاق والتنبيهات الحرجة/);
 await p.selectOption('#crit-food-item', 'food'); await p.clock.runFor(150);
-await nav(p, 'الرئيسية');
+await nav(p, 'التفاصيل');
 await p.getByRole('button', { name: 'تعديل أكل' }).click(); await p.clock.runFor(200);
 await p.fill('#i-name', 'مطاعم'); await p.getByRole('button', { name: 'حفظ التعديلات' }).click(); await p.clock.runFor(300);
 check('إعادة تسمية البند لا تكسر المراقبة', await badge(p, 'food').isVisible() && (await p.locator('#item-food').innerText()).includes('مطاعم'));

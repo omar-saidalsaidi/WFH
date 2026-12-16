@@ -12,6 +12,9 @@ const OUT = process.env.OUT || path.resolve('tests/.out');
 mkdirSync(OUT, { recursive: true });
 const URL = `file://${path.resolve('index.html')}`;
 
+// الواجهة المبسّطة: البنود والمؤشرات التفصيلية انتقلت من «الرئيسية» إلى «التفاصيل» (دون تغيير محتواها)
+const toDetails = async (p) => { const b = p.getByRole('navigation').getByText('التفاصيل', { exact: true }); if (await b.count()) { await b.click(); await p.waitForTimeout(30); } };
+
 let failed = 0, passed = 0;
 const check = (name, cond, extra = '') => { if (cond) { passed++; console.log(`  ✓ ${name}`); } else { failed++; console.log(`  ✗ ${name} ${extra}`); } };
 
@@ -61,6 +64,7 @@ await p.goto(URL);
 await p.evaluate((v) => { localStorage.clear(); sessionStorage.clear(); localStorage.setItem('salary-tracker-omr-v4', JSON.stringify(v)); }, v4);
 await p.reload();
 await p.waitForTimeout(400);
+await toDetails(p);
 const store = () => p.evaluate(() => JSON.parse(localStorage.getItem('salary-tracker-omr-v4')));
 const nav = (t) => p.getByRole('navigation').getByText(t, { exact: true }).click().then(() => p.waitForTimeout(250));
 const noHScroll = async (where) => check(`بلا تمرير أفقي: ${where}`, (await p.evaluate(() => document.documentElement.scrollWidth)) <= 390);
@@ -85,7 +89,7 @@ check('قيمة الرصيد المتوقع', Math.abs(shown - expected) < 0.002
 await p.getByRole('button', { name: /كيف حُسب/ }).click();
 check('تفصيل التوقع ظاهر', await p.getByText('ما لم يُصرف بعد من مخصصات البنود').isVisible());
 await p.getByRole('button', { name: 'رجوع للأدوات' }).click(); await p.waitForTimeout(150);
-await p.getByRole('navigation').getByText('الرئيسية', { exact: true }).click(); await p.waitForTimeout(200);
+await p.getByRole('navigation').getByText('التفاصيل', { exact: true }).click(); await p.waitForTimeout(200);
 const funRow = await p.getByRole('button', { name: 'تسجيل مصروف على ترفيه' }).innerText();
 check('المخصص والمصروف والمتبقي والنسبة المتبقية', /المبلغ المخصص\s*40/.test(funRow) && /المبلغ المصروف\s*34/.test(funRow) && /المبلغ المتبقي\s*6/.test(funRow) && /النسبة المتبقية\s*15٪/.test(funRow), funRow.replace(/\s+/g, ' '));
 // التنبيهات في ستارة الجرس (الإصدار 3.3)
@@ -247,7 +251,7 @@ for (const mode of ['month', 'year']) {
 await p.keyboard.press('Escape');
 
 console.log('11) الواجهة');
-for (const t of ['الرئيسية', 'السجل', 'الأدوات']) { await nav(t); await noHScroll(t); }
+for (const t of ['الرئيسية', 'التفاصيل', 'السجل', 'الأدوات']) { await nav(t); await noHScroll(t); }
 check('لا أخطاء في وحدة التحكم', errs.length === 0, errs.join(' | '));
 await b.close();
 console.log(`\n${passed} نجح، ${failed} فشل`);

@@ -4,7 +4,7 @@ import {
   Wallet, Plus, Pencil, Check, X, Trash2, Printer, RotateCcw, CircleCheck, Search, Share2, FileText,
   House, ChartPie, ReceiptText, TriangleAlert, Landmark, Smartphone, CreditCard, Users, Building2, HandCoins,
   PiggyBank, Wifi, Zap, Droplets, Fuel, Utensils, ShoppingCart, Popcorn, Wrench, WashingMachine, Scissors,
-  Stethoscope, Siren, Tag, Flame, ChevronDown, Copy, Layers, Download, LoaderCircle, ExternalLink, Settings2, CalendarDays, CalendarPlus, LayoutGrid, Palette,
+  Stethoscope, Siren, Tag, Flame, ChevronDown, Copy, Layers, Download, LoaderCircle, ExternalLink, Settings2, CalendarDays, CalendarPlus, LayoutGrid, Palette, ListTree, ChevronLeft,
 } from 'lucide-react';
 import {
   COMPARE_IDS, STORAGE_KEY, STORE_KEY, dateLabel, dayHeading, defaultState, fmt, fmtShort, loadStore, monthFromTemplate, nextPeriod,
@@ -200,7 +200,7 @@ export default function App() {
   // «عرض البند»: الانتقال إلى البند المتأثر في الشهر المالي الذي سُجلت فيه العمليات
   const [focus, setFocus] = useState(null);
   const showItem = (c) => {
-    setNotifOpen(false); setTab('home');
+    setNotifOpen(false); setTab('details');
     if (c.monthId && c.monthId !== store.activeId && store.months.some((m) => m.id === c.monthId)) act.switchMonth(c.monthId);
     setFocus({ id: c.itemId, n: Date.now() });
   };
@@ -304,8 +304,9 @@ export default function App() {
       </header>
 
       <main className="gutter mx-auto flex max-w-md flex-col gap-5 pt-4 pb-28">
-        {tab === 'home' && <CriticalBanners items={notif.banners} onShow={showItem} onHide={notif.hide} />}
-        {tab === 'home' && <HomeTab data={data} store={store} month={state} act={act} notify={setToast} openSheet={openSheet} critByItem={critByItem} focus={focus} />}
+        {(tab === 'home' || tab === 'details') && <CriticalBanners items={notif.banners} onShow={showItem} onHide={notif.hide} />}
+        {tab === 'home' && <MinimalHome data={data} cycle={cycle} onManual={() => openSheet()} onDetails={() => setTab('details')} />}
+        {tab === 'details' && <HomeTab data={data} store={store} month={state} act={act} notify={setToast} openSheet={openSheet} critByItem={critByItem} focus={focus} />}
         {tab === 'stats' && <StatsTab data={data} store={store} />}
         {tab === 'tools' && <ToolsTab store={store} month={state} act={act} notify={setToast} view={toolView} setView={setToolView} openReport={(m) => { setReportMode(m); setReport(true); }} />}
         {tab === 'log' && <LogTab data={data} store={store} act={act} notify={setToast} onReport={() => setReport(true)} />}
@@ -345,23 +346,53 @@ function BottomNav({ tab, setTab, onAdd }) {
     const on = tab === id;
     return (
       <button onClick={() => setTab(id)} aria-current={on ? 'page' : undefined} className={`flex w-full flex-col items-center gap-1 py-1 ${on ? 'text-accent' : 'text-muted'}`}>
-        <span className={`grid h-8 w-12 place-items-center rounded-full transition ${on ? 'bg-accent/12' : ''}`}><Icon size={20} strokeWidth={on ? 2.4 : 2} /></span>
-        <span className="text-[11px] font-bold leading-none">{label}</span>
+        <span className={`grid h-8 w-10 place-items-center rounded-full transition ${on ? 'bg-accent/12' : ''}`}><Icon size={20} strokeWidth={on ? 2.4 : 2} /></span>
+        <span className="text-[10.5px] font-bold leading-none">{label}</span>
       </button>
     );
   };
   return (
     <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/95 backdrop-blur" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }} aria-label="التنقل">
-      <div className="gutter mx-auto grid max-w-md grid-cols-[1fr_1fr_auto_1fr_1fr] items-center gap-0.5 py-2">
+      <div className="gutter mx-auto grid max-w-md grid-cols-[1fr_1fr_auto_1fr_1fr_1fr] items-center gap-0.5 py-2">
         <Tab id="home" label="الرئيسية" icon={House} />
-        <Tab id="stats" label="التحليل" icon={ChartPie} />
-        <button onClick={onAdd} aria-label="تسجيل مصروف" className="flex h-12 items-center gap-1 rounded-2xl bg-accent px-3 text-[14px] font-extrabold text-white active:scale-95 transition">
-          <Plus size={19} strokeWidth={2.8} />تسجيل مصروف
+        <Tab id="details" label="التفاصيل" icon={ListTree} />
+        <button onClick={onAdd} aria-label="تسجيل مصروف" className="grid h-11 w-11 place-items-center rounded-2xl bg-accent text-white active:scale-95 transition">
+          <Plus size={22} strokeWidth={2.8} />
         </button>
+        <Tab id="stats" label="التحليل" icon={ChartPie} />
         <Tab id="log" label="السجل" icon={ReceiptText} />
         <Tab id="tools" label="الأدوات" icon={LayoutGrid} />
       </div>
     </nav>
+  );
+}
+
+// ================= الرئيسية المبسّطة =================
+// المعلومة الأساسية أولاً (Progressive Disclosure): دورة الراتب، الرصيد الفعلي المتبقي، وأزرار التسجيل.
+// كل المؤشرات والبنود والمخصصات في «التفاصيل»، والتحليل والسجل والأدوات في صفحاتها. الأرقام من الملخص نفسه (monthSummary).
+function MinimalHome({ data, cycle, onManual, onDetails, voice = null }) {
+  const neg = data.remaining < 0;
+  return (
+    <section className="minimal-home fade-in flex min-h-[62vh] flex-col items-center justify-center gap-7 py-6 text-center" aria-label="الرئيسية">
+      <div className="flex flex-col items-center gap-1">
+        {cycle && <p className="home-cycle num text-sm font-bold text-muted">دورة الراتب {dateLabel(cycle.start)} – {dateLabel(cycle.end)}</p>}
+      </div>
+      <div className="flex flex-col items-center gap-2">
+        <p className="text-[13px] font-bold text-muted">الرصيد الفعلي المتبقي</p>
+        <p className={`home-balance text-[52px] font-extrabold leading-none ${neg ? 'text-bad' : 'text-ink'}`} data-negative={neg ? 'true' : 'false'}>
+          <Money v={data.remaining} />
+        </p>
+      </div>
+      <div className="grid w-full grid-cols-2 gap-3">
+        <button type="button" onClick={onManual} className={`home-manual flex h-16 ${voice ? '' : 'col-span-2'} items-center justify-center gap-2 rounded-2xl bg-accent text-[16px] font-extrabold text-white active:scale-[.98] transition`}>
+          <Plus size={21} strokeWidth={2.8} />تسجيل يدوي
+        </button>
+        {voice}
+      </div>
+      <button type="button" onClick={onDetails} className="home-details flex h-12 items-center gap-1 rounded-xl px-4 text-[14px] font-bold text-accent">
+        التفاصيل المالية<ChevronLeft size={17} />
+      </button>
+    </section>
   );
 }
 
