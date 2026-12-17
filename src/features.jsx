@@ -787,6 +787,11 @@ function SalarySettings({ store, act, notify }) {
         <PayCycleSettings st={st} act={act} notify={notify} />
       </Card>
       <Card className="flex flex-col gap-3 p-4">
+        <label className="flex items-center justify-between gap-3 text-sm font-bold">
+          <span>تنبيه حد الإنفاق<span className="block text-[11px] font-normal text-muted">سقف شهري تختاره للمصروف الفعلي، مستقل عن دخلك. معطّل افتراضياً.</span></span>
+          <input id="set-spend-alert" type="checkbox" checked={!!st.spendAlert} onChange={(e) => { act.setSettings({ spendAlert: e.target.checked }); notify(e.target.checked ? 'فُعّل تنبيه حد الإنفاق' : 'أُلغي تنبيه حد الإنفاق'); }} className="h-5 w-5 accent-[rgb(var(--accent))]" />
+        </label>
+        {st.spendAlert && (<>
         <Field label="حد التنبيه للمصروف الفعلي" htmlFor="set-spend-limit" hint="تنبيه بصري فقط عند تجاوز إجمالي المصروف الفعلي لهذا المبلغ في الشهر المعروض. مستقل عن الراتب والدخل الإضافي، ولا يمنع تسجيل أي مصروف. الافتراضي 650 ر.ع.">
           <div className="flex gap-2">
             <div className="relative min-w-0 flex-1">
@@ -798,6 +803,7 @@ function SalarySettings({ store, act, notify }) {
         </Field>
         {limErr && <p className="text-sm font-bold text-bad" role="alert">{limErr}</p>}
         {st.spendLimit !== DEFAULT_SPEND_LIMIT && <button type="button" onClick={resetLim} className="h-10 rounded-xl border border-line text-sm font-bold text-accent">استعادة الحد الافتراضي (650 ر.ع)</button>}
+        </>)}
       </Card>
       <Card className="flex flex-col gap-3 p-4">
         <Field label="حد السيولة الآمنة" htmlFor="set-safe-balance" hint="تنبيه هادئ في مركز التنبيهات إذا انخفض الرصيد الفعلي المتاح للصرف عن هذا المبلغ في الدورة الجارية. اتركه فارغاً أو صفراً لإيقافه.">

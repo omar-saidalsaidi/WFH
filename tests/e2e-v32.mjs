@@ -26,7 +26,7 @@ const cats = [
 let n = 0;
 const tx = (catId, amount, date = '2026-11-02') => ({ id: `t${n++}`, catId, amount, date, note: '', account: 'applepay', created: n });
 const mk = (id, period, txs, extra = {}) => ({ id, period, label: `راتب شهر ${period}`, salary: 760, carryIn: 0, carryFromId: null, incomes: [], sections, cards, categories: cats, transactions: txs, ...extra });
-const storeWith = (txs, extra = {}) => ({ schemaVersion: 6, debts: [], goals: [], activeId: 'cur', months: [mk('prev', '2026-10', [tx('rent', 300, '2026-10-01')]), mk('cur', '2026-11', txs)], ...extra });
+const storeWith = (txs, extra = {}) => ({ schemaVersion: 6, debts: [], goals: [], activeId: 'cur', settings: { spendAlert: true }, months: [mk('prev', '2026-10', [tx('rent', 300, '2026-10-01')]), mk('cur', '2026-11', txs)], ...extra });
 
 const b = await chromium.launch();
 const errs = [];
@@ -191,6 +191,28 @@ const chipBg = await pd.locator('.spend-tile dd span').first().evaluate((el) => 
 check('الوضع الداكن: تحذير بأحمر الوضع الداكن على شارة محايدة داكنة', r.over && r.inner === 'rgb(248, 113, 113)' && chipBg === 'rgb(26, 35, 47)', JSON.stringify({ inner: r.inner, chipBg }));
 await pd.screenshot({ path: `${OUT}/v32-dark.png`, clip: { x: 0, y: 0, width: 390, height: 520 } });
 await pd.context().close();
+
+section('3ب) إلغاء تنبيه حد الإنفاق (افتراضي منذ ديسمبر 2026)');
+{
+  const off = storeWith([tx('rent', 600), tx('food', 70)]); delete off.settings; // بيانات بلا إعداد = الافتراضي
+  p = await open({ data: off });
+  r = await spend(p);
+  check('افتراضياً: مصروف 670 فوق 650 بلا تحذير «تجاوز حد الإنفاق»', !r.over && !r.text.includes('تجاوز حد الإنفاق'), r.text);
+  check('ولا تنبيه في الجرس', !(await p.evaluate(() => (JSON.parse(localStorage.getItem('salary-tracker-omr-notifications') || '{"items":[]}').items || []).some((n) => n.kind === 'spend'))));
+  await nav(p, 'الأدوات'); await p.getByRole('button', { name: /إعدادات الراتب والمظهر/ }).click(); await p.clock.runFor(300);
+  check('حقل الحد مخفي والخيار غير مفعّل', (await p.locator('#set-spend-limit').count()) === 0 && !(await p.locator('#set-spend-alert').isChecked()));
+  await p.locator('#set-spend-alert').check(); await p.clock.runFor(150);
+  check('التفعيل يُظهر حقل الحد (650)', (await p.locator('#set-spend-limit').inputValue()) === '650' && (await store(p)).settings.spendAlert === true);
+  await nav(p, 'التفاصيل');
+  r = await spend(p);
+  check('بعد التفعيل يعود التحذير: تجاوز 20.000', r.over && r.text.includes('20.000'), r.text);
+  await nav(p, 'الأدوات'); // تبقى صفحة الإعدادات مفتوحة كما تُركت
+  if (!(await p.locator('#set-spend-alert').count())) { await p.getByRole('button', { name: /إعدادات الراتب والمظهر/ }).click(); await p.clock.runFor(300); }
+  await p.locator('#set-spend-alert').uncheck(); await p.clock.runFor(150);
+  await nav(p, 'التفاصيل');
+  check('الإلغاء يزيله فوراً، والمبالغ لم تتغير', !(await spend(p)).over && (await store(p)).months[1].transactions.length === 2);
+  await p.context().close();
+}
 
 section('4) عام');
 check('لا أخطاء في وحدة التحكم', errs.length === 0, errs.join(' | '));

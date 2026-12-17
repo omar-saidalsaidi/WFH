@@ -36,7 +36,7 @@ async function open(data, ctx0) {
   p.on('pageerror', (e) => errs.push(e.message));
   p.on('console', (m) => m.type() === 'error' && !/net::ERR|Failed to load resource/.test(m.text()) && errs.push(m.text()));
   await p.clock.install({ time: new Date('2026-12-16T10:00:00+04:00') });
-  await ctx.addInitScript((v) => { if (sessionStorage.getItem('seeded')) return; localStorage.clear(); localStorage.setItem('salary-tracker-omr-v4', v); sessionStorage.setItem('seeded', '1'); }, JSON.stringify(data));
+  await ctx.addInitScript((v) => { if (localStorage.getItem('seeded')) return; localStorage.clear(); localStorage.setItem('salary-tracker-omr-v4', v); localStorage.setItem('seeded', '1'); /* علامة في localStorage: sessionStorage لصفحات file:// قد لا يبقى بعد إعادة التحميل */ }, JSON.stringify(data));
   await p.goto(URL); await p.clock.runFor(600);
   await toDetails(p);
   return p;

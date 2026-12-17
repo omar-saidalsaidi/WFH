@@ -53,7 +53,7 @@ export function computeConditions(store, today) {
     const s = monthSummary(month, iso, { current: true, cycle: month.period ? cycleRange(month.period, store.settings || {}) : null });
     const limit = store.settings?.spendLimit ?? 650;
     const sw = spendWarning(s.paid, limit);
-    if (sw.over) out.push({ key: `spend:${period}`, kind: 'spend', level: 'bad', title: 'تجاوز حد الإنفاق', desc: `المصروف الفعلي ${f3(s.paid)} ر.ع تجاوز الحد ${f3(limit)} بمقدار ${f3(sw.excess)} ر.ع.` });
+    if (store.settings?.spendAlert && sw.over) out.push({ key: `spend:${period}`, kind: 'spend', level: 'bad', title: 'تجاوز حد الإنفاق', desc: `المصروف الفعلي ${f3(s.paid)} ر.ع تجاوز الحد ${f3(limit)} بمقدار ${f3(sw.excess)} ر.ع.` });
     if (s.balance < 0) out.push({ key: `deficit:${period}`, kind: 'deficit', level: 'bad', title: 'عجز نقدي في الرصيد', desc: `صافي المصروفات ${f3(s.paid)} ر.ع تجاوز الأموال المتاحة ${f3(s.available)} ر.ع بمقدار ${f3(-s.balance)} ر.ع.` });
     // تنبيهات المراجعة المالية (غير مزعجة: مستوى «تنبيه» أو «معلومة»)
     if (s.overAllocated) out.push({ key: `alloc:${period}`, kind: 'alloc', level: 'warn', title: 'عجز في الميزانية المخططة', desc: `إجمالي المخصصات ${f3(s.planned)} ر.ع يتجاوز الأموال المتاحة ${f3(s.available)} ر.ع بمقدار ${f3(-s.afterAllocations)} ر.ع (التغطية ${f(Math.round(s.coverage * 10000) / 100)}٪).` });

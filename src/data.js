@@ -146,6 +146,7 @@ export function normalizeSettings(x) {
     cardColors: { salary: typeof cc.salary === 'string' ? cc.salary : null, balance: typeof cc.balance === 'string' ? cc.balance : null },
     payDay: Number.isInteger(day) && day >= 1 && day <= 31 ? day : 23,
     spendLimit: Number.isFinite(lim) && lim > 0 ? Math.round(lim * 1000) / 1000 : 650,
+    spendAlert: s.spendAlert === true, // تنبيه حد الإنفاق: معطّل افتراضياً (ألغاه المستخدم ديسمبر 2026)، ويُفعَّل من الإعدادات
     voice: s.voice !== false, // زر التسجيل الصوتي (يمكن إيقافه من الإعدادات)
     sortModes: s.sortModes && typeof s.sortModes === 'object' ? { ...s.sortModes } : {},
     critical: normalizeCritical(s.critical),

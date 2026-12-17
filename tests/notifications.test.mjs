@@ -7,9 +7,9 @@ const cat = (id, budget, extra = {}) => ({ id, name: id, group: 'daily', budget,
 const mk = (txs, extra = {}) => ({ id: 'cur', period: '2026-11', label: 'نوفمبر', salary: 760, carryIn: 0, incomes: [], sections: [{ id: 'daily', name: 'يومية' }], cards: [],
   categories: [cat('food', 400), cat('fun', 100), cat('rent', 300)], transactions: txs, ...extra });
 const tx = (catId, amount, id = `${catId}${amount}`) => ({ id, catId, amount, date: '2026-11-02' });
-const store = (txs, extra = {}) => ({ months: [mk(txs), { ...mk([tx('food', 999)]), id: 'old', period: '2026-10' }], debts: [], goals: [], settings: { spendLimit: 650, payDay: 1, payShift: 'none' }, ...extra });
+const store = (txs, extra = {}) => ({ months: [mk(txs), { ...mk([tx('food', 999)]), id: 'old', period: '2026-10' }], debts: [], goals: [], settings: { spendLimit: 650, spendAlert: true, payDay: 1, payShift: 'none' }, ...extra });
 // يوم الصرف 1 هنا حتى تطابق دورة الراتب الشهر الميلادي (10 نوفمبر ضمن «راتب نوفمبر»)؛ دورة 23 ← 22 تُختبر في cycle.test.mjs
-const store23 = (txs) => store(txs, { months: [mk(txs)], settings: { spendLimit: 650, payDay: 23 } });
+const store23 = (txs) => store(txs, { months: [mk(txs)], settings: { spendLimit: 650, spendAlert: true, payDay: 23 } });
 // تنبيه «المخصصات أكبر من المتاح» (800 > 760 في هذه البيانات) يُختبر مستقلاً في audit.test.mjs
 const cc = (...a) => computeConditions(...a).filter((c) => !c.key.startsWith('alloc:'));
 const keys = (c) => c.map((x) => x.key).filter((k) => !k.startsWith('alloc:')).sort();

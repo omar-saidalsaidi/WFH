@@ -27,7 +27,7 @@ const cats = [
 let n = 0;
 const tx = (catId, amount, date = '2026-11-02') => ({ id: `t${n++}`, catId, amount, date, note: '', account: 'applepay', created: n });
 const mk = (id, period, txs, extra = {}) => ({ id, period, label: `راتب شهر ${period}`, salary: 760, carryIn: 0, carryFromId: null, incomes: [], sections, cards, categories: cats, transactions: txs, ...extra });
-const storeWith = (txs, extra = {}) => ({ schemaVersion: 6, debts: [], goals: [], activeId: 'cur', settings: { cardColors: { salary: '#245B91', balance: null }, payDay: 23, spendLimit: 650, sortModes: {}, critical: { foodOn: false, fuelOn: false } }, // تنبيهات V3.4 الحرجة تُختبر في e2e-v34
+const storeWith = (txs, extra = {}) => ({ schemaVersion: 6, debts: [], goals: [], activeId: 'cur', settings: { cardColors: { salary: '#245B91', balance: null }, payDay: 23, spendLimit: 650, spendAlert: true, sortModes: {}, critical: { foodOn: false, fuelOn: false } }, // تنبيهات V3.4 الحرجة تُختبر في e2e-v34
   months: [mk('prev', '2026-10', [tx('rent', 300, '2026-10-01'), tx('food', 600, '2026-10-02')]), mk('cur', '2026-11', txs)], ...extra });
 
 const b = await chromium.launch();

@@ -428,7 +428,7 @@ function HomeTab({ data, store, month, act, notify, openSheet, critByItem = {}, 
   const [manageSections, setManageSections] = useState(false);
   const [colorFor, setColorFor] = useState(null);
   const [cardColor, setCardColor] = useState(null); // 'salary' | 'balance'
-  const sw = spendWarning(data.spent, store.settings.spendLimit);
+  const sw = store.settings.spendAlert ? spendWarning(data.spent, store.settings.spendLimit) : { over: false, excess: 0 };
   const dark = useIsDark();
   const balanceStyle = summaryVars(store.settings.cardColors.balance, dark)?.vars;
   const onCardColor = (which) => setCardColor(which);
